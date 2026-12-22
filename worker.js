@@ -30,6 +30,9 @@ function wireNavigation(){
  const hamb=document.getElementById('hamb');if(hamb)hamb.onclick=function(){document.getElementById('sidebar').classList.toggle('open')};
 }
 async function loadView(view){
+ const viewTitles={dashboard:'หน้าแรก (Dashboard)',finance:'การเงิน',contributions:'เงินสมทบสาขา',reimbursements:'เบิกจ่าย / ขออนุมัติ',projects:'โครงการและกิจกรรม',documents:'เอกสารและไฟล์',reports:'รายงาน',members:'สมาชิกและสิทธิ์',settings:'ตั้งค่าระบบ'};
+ const viewIcons={dashboard:'fa-house',finance:'fa-wallet',contributions:'fa-hand-holding-dollar',reimbursements:'fa-file-invoice-dollar',projects:'fa-diagram-project',documents:'fa-folder-open',reports:'fa-chart-column',members:'fa-users',settings:'fa-gear'};
+ const heading=document.querySelector('.topbar h1');if(heading)heading.innerHTML='<i class="fa-solid '+(viewIcons[view]||'fa-house')+'" style="color:var(--wine)"></i> '+(viewTitles[view]||'ระบบสาขาสังคม');
  document.querySelectorAll('[data-view]').forEach(function(b){b.classList.toggle('active',b.dataset.view===view)});
  const area=document.getElementById('pageContent');if(!area)return;
  area.innerHTML='<div class="card empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลดข้อมูล</div>';
