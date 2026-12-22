@@ -56,10 +56,10 @@ async function renderContributions(){
  const pRows=periods.map(p=>'<tr><td>'+esc(p.title)+'</td><td>'+esc(p.week_start)+'</td><td>'+esc(p.due_at)+'</td><td>'+money(p.amount)+'</td><td>'+money(p.my_paid||0)+'</td><td>'+money(p.my_pending||0)+'</td></tr>');
  const payRows=payments.map(p=>'<tr><td>'+esc(p.member_name)+'</td><td>'+esc(p.period_title)+'</td><td>'+money(p.amount)+'</td><td>'+esc(p.status)+'</td><td>'+(p.status==='pending'&&isAdmin?'<button class="action" data-pay="'+esc(p.id)+'" data-decision="approved">อนุมัติ</button> <button class="action danger" data-pay="'+esc(p.id)+'" data-decision="rejected">ไม่อนุมัติ</button>':'—')+'</td></tr>');
  const createForm=isAdmin?'<section class="card"><h3>กำหนดรอบเงินสมทบ</h3><form id="periodForm"><input class="field" name="title" required placeholder="ชื่อรอบ เช่น สัปดาห์ที่ 1"><label>วันที่เริ่มรอบ</label><input class="field" type="date" name="week_start" required><label>กำหนดชำระ</label><input class="field" type="datetime-local" name="due_at" required><label>ยอดเงินสมทบ (บาท)</label><input class="field" type="number" name="amount" min="0" step="0.01" required><button class="primary">สร้างรอบเงินสมทบ</button></form></section>':'';
- const payForm=periods.length?'<section class="card"><h3>ส่งข้อมูลการชำระเงินสมทบ</h3><form id="payForm"><select class="field" name="period_id" required>'+periods.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+'</option>').join('')+'</select><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน (บาท)" required><button class="primary">ส่งรายการชำระเพื่อตรวจสอบ</button></form></section>':'';
+ const payForm=periods.length?'<section class="card"><h3>ส่งข้อมูลการชำระเงินสมทบ</h3><form id="payForm"><select class="field" name="period_id" required>'+periods.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+'</option>').join('')+'</select><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน (บาท)" required><label>แนบหลักฐานการชำระ (JPG, PNG หรือ PDF ไม่เกิน 10 MB)</label><input class="field" type="file" name="proof" accept="image/jpeg,image/png,application/pdf" required><button class="primary">ส่งรายการชำระเพื่อตรวจสอบ</button></form></section>':'';
  page('เงินสมทบสาขา','ตรวจสอบรอบชำระ ยอดที่ส่ง และสถานะการอนุมัติ',createForm+payForm+'<section class="card"><h3>รอบเงินสมทบของฉัน</h3>'+table(['รอบ','เริ่มรอบ','ครบกำหนด','ยอดที่กำหนด','อนุมัติแล้ว','รอตรวจสอบ'],pRows)+'</section>'+(isAdmin?'<section class="card"><h3>รายการชำระที่รอตรวจสอบ</h3>'+table(['สมาชิก','รอบ','จำนวน','สถานะ','การดำเนินการ'],payRows)+'</section>':''));
  const pf=document.getElementById('periodForm');if(pf)pf.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(pf));try{await api('/contributions',{method:'POST',body:JSON.stringify(v)});notify('สร้างรอบเงินสมทบเรียบร้อยแล้ว');renderContributions()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
- const sf=document.getElementById('payForm');if(sf)sf.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(sf));try{await api('/contributions/pay',{method:'POST',body:JSON.stringify(v)});notify('ส่งรายการชำระเรียบร้อย รอการตรวจสอบ');renderContributions()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
+ const sf=document.getElementById('payForm');if(sf)sf.onsubmit=async e=>{e.preventDefault();try{const response=await fetch('/api/contributions/pay',{method:'POST',body:new FormData(sf)});if(!response.ok)throw new Error();notify('ส่งรายการชำระเรียบร้อย รอการตรวจสอบ');renderContributions()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
  document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{try{await api('/contributions/review',{method:'POST',body:JSON.stringify({payment_id:b.dataset.pay,status:b.dataset.decision})});notify('บันทึกผลการตรวจสอบแล้ว');renderContributions()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}});
 }
 async function renderReimbursements(){
@@ -163,13 +163,23 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
  return json({ok:true,id});
 }
 if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
- const v=await request.json(),amount=Math.round(Number(v.amount)*100);
- if(!v.period_id||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลการชำระ'},400);
- const period=await env.DB.prepare('SELECT id,amount FROM contribution_periods WHERE id=?').bind(v.period_id).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
- const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,status) VALUES(?,?,?,?,?)').bind(id,v.period_id,u.id,amount,'pending').run();
+ const form=await request.formData(),periodId=String(form.get('period_id')||''),amount=Math.round(Number(form.get('amount'))*100),file=form.get('proof');
+ if(!periodId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบจำนวนเงินและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
+ const period=await env.DB.prepare('SELECT id,amount FROM contribution_periods WHERE id=?').bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
+ const id=crypto.randomUUID(),ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='contributions/'+new Date().getFullYear()+'/'+id+'.'+ext;
+ await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
+ await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status) VALUES(?,?,?,?,?,?)').bind(id,periodId,u.id,amount,key,'pending').run();
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีรายการเงินสมทบส่งตรวจสอบ','มีสมาชิกส่งรายการชำระเงินสมทบ').run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id).run();
  return json({ok:true,id});
+}
+const contributionProof=url.pathname.match(/^\/api\/contributions\/proof\/([a-f0-9-]+)$/i);
+if(contributionProof&&request.method==='GET'){
+ const payment=await env.DB.prepare('SELECT id,user_id,proof_key FROM contribution_payments WHERE id=?').bind(contributionProof[1]).first();if(!payment)return json({message:'ไม่พบหลักฐาน'},404);
+ if(payment.user_id!==u.id&&!['super_admin','treasurer','finance_officer','auditor'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูหลักฐานนี้'},403);
+ if(!payment.proof_key)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
+ const object=await env.FILES.get(payment.proof_key);if(!object)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
+ return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 }
 if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  if(!['super_admin','treasurer','finance_officer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ตรวจสอบเงินสมทบ'},403);
