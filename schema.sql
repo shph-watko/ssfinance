@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS transactions (
  id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('income','expense','transfer_in','transfer_out','contribution')),
  account_id TEXT NOT NULL REFERENCES bank_accounts(id), amount INTEGER NOT NULL CHECK(amount > 0),
  category TEXT NOT NULL, description TEXT NOT NULL, transaction_date TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES users(id),
- proof_key TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ proof_key TEXT, project_id TEXT REFERENCES projects(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS audit_logs (
  id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT,
