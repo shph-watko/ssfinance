@@ -156,14 +156,25 @@ if(url.pathname==='/api/members/template.csv'&&request.method==='GET'){
 }
 if(url.pathname==='/api/members/import'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์นำเข้าสมาชิก'},403);
- const v=await request.json(),members=Array.isArray(v.members)?v.members:[];if(!members.length||members.length>500)return json({message:'ไฟล์ต้องมีสมาชิก 1 ถึง 500 รายการ'},400);
- let inserted=0,skipped=0;const failures=[];
- for(let i=0;i<members.length;i++){const row=members[i],student=String(row.student_id||row.Student_ID||row['รหัสนิสิต']||'').trim(),name=String(row.display_name||row.name||row['ชื่อ-นามสกุล']||'').trim(),pw=String(row.password||row.Password||row['รหัสผ่าน']||'');
-  if(!student||!name||pw.length<10){skipped++;failures.push({row:i+2,reason:'ข้อมูลไม่ครบหรือรหัสผ่านสั้นเกินไป'});continue}
-  const id=crypto.randomUUID(),salt=crypto.randomUUID().replaceAll('-',''),hash=await passwordHash(pw,salt);
-  const result=await env.DB.prepare('INSERT OR IGNORE INTO users(id,username,student_id,display_name,password_hash,role) VALUES(?,?,?,?,?,?)').bind(id,student,student,name,salt+'
- if(!['super_admin','president','vice_president','treasurer','finance_officer','auditor'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูข้อมูลสมาชิก'},403);
- const rows=await env.DB.prepare('SELECT id,username,student_id,display_name,role,active,created_at FROM users ORDER BY role,display_name').all();return json({items:rows.results||[]});
+ const v=await request.json();
+ const members=Array.isArray(v.members)?v.members:[];
+ if(!members.length||members.length>500)return json({message:'ไฟล์ต้องมีสมาชิก 1 ถึง 500 รายการ'},400);
+ let inserted=0,skipped=0;
+ const failures=[];
+ for(let i=0;i<members.length;i++){
+  const row=members[i]||{};
+  const student=String(row.student_id||row.Student_ID||row['รหัสนิสิต']||'').trim();
+  const name=String(row.display_name||row.name||row['ชื่อ-นามสกุล']||'').trim();
+  const pw=String(row.password||row.Password||row['รหัสผ่าน']||'');
+  if(!student||!name||pw.length<10){skipped++;failures.push({row:i+2,reason:'ข้อมูลไม่ครบหรือรหัสผ่านสั้นเกินไป'});continue;}
+  const id=crypto.randomUUID();
+  const salt=crypto.randomUUID().replaceAll('-','');
+  const hash=await passwordHash(pw,salt);
+  const result=await env.DB.prepare("INSERT OR IGNORE INTO users(id,username,student_id,display_name,password_hash,role) VALUES(?,?,?,?,?,?)").bind(id,student,student,name,salt+'$'+hash,'member').run();
+  if((result.meta?.changes||0)>0){inserted++;}else{skipped++;}
+ }
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'import','users',JSON.stringify({inserted,skipped,total:members.length})).run();
+ return json({ok:true,inserted,skipped,failures});
 }
 if(url.pathname==='/api/members'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์เพิ่มสมาชิก'},403);
