@@ -1,0 +1,12 @@
+name = "ssfinance"
+main = "worker.js"
+compatibility_date = "2026-12-22"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ssfinance"
+database_id = "cb0d83c3-5567-430e-a3fa-db3bc15ecace"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "ssfinance-files"
