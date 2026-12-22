@@ -61,7 +61,7 @@ async function loadView(view){
  const area=document.getElementById('pageContent');if(!area)return;
  area.innerHTML='<div class="card empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลดข้อมูล</div>';
  try{
-  if(view==='dashboard'){area.innerHTML=window.ssDashboardContent||'';const s=await api('/summary');drawDashboardChart(s);return}
+  if(view==='dashboard'){area.innerHTML=window.ssDashboardContent||'';const s=await api('/summary');drawDashboardChart(s);if(window.ssUser&&window.ssUser.role==='member'){const a=document.getElementById('memberGoContributions'),b=document.getElementById('memberGoReimbursements'),p=document.getElementById('memberGoProjects');if(a)a.onclick=()=>loadView('contributions');if(b)b.onclick=()=>loadView('reimbursements');if(p)p.onclick=()=>loadView('projects')}return}
   if(view==='finance')return await renderFinance();
   if(view==='contributions')return await renderContributions();
   if(view==='reimbursements')return await renderReimbursements();
