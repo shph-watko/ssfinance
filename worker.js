@@ -141,8 +141,7 @@ if(url.pathname==='/api/members'&&request.method==='POST'){
  const v=await request.json(),student=String(v.student_id||'').trim(),name=String(v.display_name||'').trim(),pw=String(v.password||'');
  if(!student||!name||pw.length<10)return json({message:'กรุณาตรวจสอบข้อมูลสมาชิกและรหัสผ่าน'},400);
  const id=crypto.randomUUID(),salt=crypto.randomUUID().replaceAll('-',''),hash=await passwordHash(pw,salt);
- await env.DB.prepare('INSERT INTO users(id,username,student_id,display_name,password_hash,role) VALUES(?,?,?,?,?,?)').bind(id,student,student,name,salt+'const accept=request.headers.get('Accept')||'';if(accept.includes('text/html')||url.pathname==='/')return new Response(html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-cache'}});return new Response('Not found',{status:404})}catch(e){console.error('SSFinance runtime error',{path:new URL(request.url).pathname,name:e?.name,message:e?.message,stack:e?.stack});return json({message:'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้'},500)}}};
-+hash,'member').run();
+ await env.DB.prepare('INSERT INTO users(id,username,student_id,display_name,password_hash,role) VALUES(?,?,?,?,?,?)').bind(id,student,student,name,salt+'$'+hash,'member').run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','user',id,JSON.stringify({student_id:student,display_name:name})).run();
  return json({ok:true,id});
 }
