@@ -32,3 +32,45 @@ INSERT OR IGNORE INTO bank_accounts(id,bank_name,account_name,purpose,opening_ba
  ('kbank-activity','ธนาคารกสิกรไทย','บัญชีเงินกิจกรรม','เงินกิจกรรม',0);
 INSERT OR IGNORE INTO settings(key,value) VALUES
  ('contribution_amount','0'),('contribution_due_day','3'),('contribution_due_time','23:59'),('late_fee_per_day','5');
+
+CREATE TABLE IF NOT EXISTS contribution_periods (
+ id TEXT PRIMARY KEY, title TEXT NOT NULL, week_start TEXT NOT NULL, due_at TEXT NOT NULL,
+ amount INTEGER NOT NULL CHECK(amount>=0), late_fee_per_day INTEGER NOT NULL DEFAULT 500 CHECK(late_fee_per_day>=0),
+ created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS contribution_payments (
+ id TEXT PRIMARY KEY, period_id TEXT NOT NULL REFERENCES contribution_periods(id),
+ user_id TEXT NOT NULL REFERENCES users(id), amount INTEGER NOT NULL CHECK(amount>0),
+ proof_key TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+ submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT
+);
+CREATE TABLE IF NOT EXISTS reimbursement_requests (
+ id TEXT PRIMARY KEY, requester_id TEXT NOT NULL REFERENCES users(id), purpose TEXT NOT NULL,
+ amount INTEGER NOT NULL CHECK(amount>0), requested_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_treasurer',
+ proof_key TEXT, treasurer_id TEXT, treasurer_at TEXT, vice_president_id TEXT, vice_president_at TEXT,
+ president_id TEXT, president_at TEXT, paid_by TEXT, paid_at TEXT, payment_proof_key TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS reimbursement_approvals (
+ id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES reimbursement_requests(id),
+ actor_id TEXT NOT NULL REFERENCES users(id), stage TEXT NOT NULL, decision TEXT NOT NULL,
+ note TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS projects (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, budget_amount INTEGER NOT NULL DEFAULT 0 CHECK(budget_amount>=0),
+ owner_id TEXT REFERENCES users(id), start_date TEXT, end_date TEXT, status TEXT NOT NULL DEFAULT 'active',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS documents (
+ id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, object_key TEXT NOT NULL UNIQUE,
+ content_type TEXT, size INTEGER NOT NULL DEFAULT 0, uploaded_by TEXT NOT NULL REFERENCES users(id),
+ related_type TEXT, related_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS user_notification_preferences (
+ user_id TEXT NOT NULL REFERENCES users(id), notification_type TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+ PRIMARY KEY(user_id,notification_type)
+);
+CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(transaction_date);
+CREATE INDEX IF NOT EXISTS idx_contribution_payments_period ON contribution_payments(period_id,status);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_status ON reimbursement_requests(status,created_at);
+CREATE INDEX IF NOT EXISTS idx_documents_category ON documents(category,created_at);
