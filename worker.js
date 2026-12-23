@@ -324,6 +324,68 @@ async function renderAudit(){
  const d=await api('/audit'),rows=(d.items||[]).map(x=>'<tr><td>'+esc(x.created_at)+'</td><td>'+esc(x.display_name||x.username||'ระบบ')+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.entity)+'</td><td>'+esc(x.details||'')+'</td></tr>');
  page('ประวัติการดำเนินการ','ตรวจสอบผู้ดำเนินการ รายการ และวันเวลาที่ทำรายการ', '<section class="card"><h3>ประวัติการทำรายการล่าสุด</h3>'+table(['วันและเวลา','ผู้ดำเนินการ','การกระทำ','ประเภทข้อมูล','รายละเอียด'],rows)+'</section>');
 }
+
+async function showYearUpdateGate(state){
+ const target=Number(state.notice?.to_year||state.current_year),from=Number(state.notice?.from_year||0);
+ const html='<div style="text-align:left;line-height:1.65"><p>ผู้ดูแลระบบสูงสุดได้ดำเนินการเปลี่ยนปีการเงินของระบบเป็น <b>พ.ศ. '+target+'</b> แล้ว</p><p>หากท่านเห็นว่าการเปลี่ยนแปลงดังกล่าวเกิดจากข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบเพื่อสอบถามและตรวจสอบข้อมูลก่อนดำเนินการ</p><p style="font-weight:700;color:#9b1747">โปรดอย่ากดปุ่ม “อัปเดตระบบ” จนกว่าจะมั่นใจว่าการเปลี่ยนแปลงปีการเงินถูกต้อง</p></div>';
+ if(window.Swal){
+  const result=await Swal.fire({icon:'warning',title:'แจ้งเตือนระบบ',html,confirmButtonText:'อัปเดตระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false,allowEscapeKey:false,allowEnterKey:true,showCancelButton:false,showCloseButton:false});
+  if(!result.isConfirmed)return false;
+  Swal.fire({title:'กำลังอัปเดตระบบบัญชี',html:'<p id="yearUpdateMessage">กำลังตรวจสอบปีการเงิน พ.ศ. '+target+'</p><div style="height:12px;background:#eee;border-radius:20px;overflow:hidden"><div id="yearUpdateBar" style="height:100%;width:20%;background:#760d35;transition:width .25s"></div></div><p id="yearUpdatePercent" style="font-weight:700">20%</p>',allowOutsideClick:false,allowEscapeKey:false,showConfirmButton:false,didOpen:()=>Swal.showLoading()});
+  try{
+   const bar=Swal.getHtmlContainer().querySelector('#yearUpdateBar'),pct=Swal.getHtmlContainer().querySelector('#yearUpdatePercent'),msg=Swal.getHtmlContainer().querySelector('#yearUpdateMessage');
+   if(bar)bar.style.width='45%';if(pct)pct.textContent='45%';if(msg)msg.textContent='กำลังตรวจสอบคลังข้อมูลปีการเงิน พ.ศ. '+target;
+   await api('/financial-years/update',{method:'POST',body:JSON.stringify({})});
+   if(bar)bar.style.width='85%';if(pct)pct.textContent='85%';if(msg)msg.textContent='กำลังปรับปรุงสิทธิ์และเตรียมหน้าระบบ';
+   await new Promise(resolve=>setTimeout(resolve,250));
+   if(bar)bar.style.width='100%';if(pct)pct.textContent='100%';
+   await new Promise(resolve=>setTimeout(resolve,250));
+   await Swal.fire({icon:'success',title:'อัปเดตระบบเรียบร้อยแล้ว',text:'ขณะนี้ระบบพร้อมใช้งานในปีการเงิน พ.ศ. '+target,confirmButtonColor:'#760d35',allowOutsideClick:false});
+   return true;
+  }catch(error){await Swal.fire({icon:'error',title:'ไม่สามารถอัปเดตระบบได้',text:error.message||'กรุณาติดต่อผู้ดูแลระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false});return false}
+ }
+ const ok=window.confirm('แจ้งเตือนระบบ\nผู้ดูแลระบบเปลี่ยนปีการเงินเป็น พ.ศ. '+target+'\nหากคิดว่าเป็นข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบ และอย่าเพิ่งกดอัปเดตระบบ');
+ if(!ok)return false;await api('/financial-years/update',{method:'POST',body:'{}'});window.alert('อัปเดตระบบเรียบร้อยแล้ว');return true;
+}
+async function showUserAnnouncements(){
+ if(!window.Swal)return;
+ const result=await api('/announcements'),items=(result.items||[]).filter(x=>!x.is_read);
+ for(const item of items){
+  const image=item.image_url?'<img src="'+esc(item.image_url)+'" alt="" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:12px;margin:8px auto">':'';
+  const attachment=item.attachment_url?'<p><a href="'+esc(item.attachment_url)+'" target="_blank" rel="noopener">เปิดไฟล์แนบ: '+esc(item.attachment_name||'เอกสารแนบ')+'</a></p>':'';
+  const body='<div style="text-align:left;white-space:pre-wrap;line-height:1.55">'+esc(item.body)+'</div>'+image+attachment;
+  const hasButton=!!item.button_label&&item.button_type!=='none'&&!!item.button_target;
+  const response=await Swal.fire({title:esc(item.title),html:body,width:620,confirmButtonText:hasButton?esc(item.button_label):'รับทราบ',confirmButtonColor:'#760d35',showCancelButton:true,cancelButtonText:'ปิด',cancelButtonColor:'#777',imageUrl:null});
+  await api('/announcements/'+encodeURIComponent(item.id)+'/read',{method:'POST',body:JSON.stringify({})}).catch(()=>{});
+  if(response.isConfirmed&&hasButton){
+   if(item.button_type==='external'){const target=String(item.button_target);if(/^https:\/\//i.test(target))window.open(target,'_blank','noopener,noreferrer')}
+   else if(['dashboard','finance','contributions','reimbursements','projects','documents','reports','members','settings','audit','announcements'].includes(item.button_target))await loadView(item.button_target);
+  }
+ }
+}
+async function renderAnnouncements(){
+ const d=await api('/announcements'),items=d.items||[];
+ const rows=items.map(x=>'<article class="card" style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div><h3>'+esc(x.title)+'</h3><p>'+esc(x.body)+'</p>'+(x.image_url?'<img src="'+esc(x.image_url)+'" style="max-width:220px;max-height:140px;object-fit:contain;border-radius:10px">':'')+(x.attachment_url?'<p><a href="'+esc(x.attachment_url)+'" target="_blank" rel="noopener">ไฟล์แนบ: '+esc(x.attachment_name||'เปิดไฟล์')+'</a></p>':'')+'<small class="muted">เผยแพร่ '+esc(x.published_at||x.created_at)+'</small></div><button class="action" data-announcement-delete="'+esc(x.id)+'">ยกเลิกประกาศ</button></div></article>').join('');
+ page('จัดการแจ้งเตือน','สร้างประกาศพร้อมรูปภาพ ไฟล์แนบ และปุ่มเชื่อมโยงเมนูหรือเว็บไซต์ภายนอก',
+ '<section class="card"><h3>สร้างประกาศใหม่</h3><form id="announcementForm"><label>หัวข้อแจ้งเตือน</label><input class="field" name="title" maxlength="180" required placeholder="ระบุหัวข้อประกาศ"><label>เนื้อหา</label><textarea class="field" name="body" rows="5" maxlength="12000" required placeholder="รายละเอียดประกาศ"></textarea><label>รูปภาพประกอบ (JPG, PNG, WebP ไม่เกิน 5 MB)</label><input class="field" name="image" type="file" accept="image/jpeg,image/png,image/webp"><label>ไฟล์แนบ (ไม่เกิน 10 MB)</label><input class="field" name="attachment" type="file"><label>การแสดงปุ่ม</label><select class="field" name="button_type" id="announcementButtonType"><option value="none">ไม่แสดงปุ่ม</option><option value="internal">เชื่อมโยงไปยังเมนูในระบบ</option><option value="external">เชื่อมโยงเว็บไซต์ภายนอก</option></select><div id="announcementInternalWrap" class="hidden"><label>เลือกเมนูปลายทาง</label><select class="field" name="internal_target"><option value="dashboard">หน้าหลัก</option><option value="finance">การเงิน</option><option value="contributions">เงินสมทบสาขา</option><option value="reimbursements">เบิกจ่าย / ขออนุมัติ</option><option value="projects">โครงการและกิจกรรม</option><option value="documents">เอกสารและไฟล์</option><option value="reports">รายงาน</option><option value="members">สมาชิกและสิทธิ์</option><option value="settings">ตั้งค่าระบบ</option></select></div><div id="announcementExternalWrap" class="hidden"><label>URL เว็บไซต์ภายนอก (HTTPS)</label><input class="field" name="external_target" type="url" placeholder="https://example.com"></div><label>ชื่อปุ่ม (ถ้าเลือกให้แสดงปุ่ม)</label><input class="field" name="button_label" maxlength="60" placeholder="เช่น ดูโครงการ"><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="action" type="button" id="previewAnnouncement">พรีวิวประกาศ</button><button class="primary" type="submit" style="max-width:220px">ส่งประกาศ</button></div></form></section><section class="card"><h3>ประกาศที่เผยแพร่อยู่</h3>'+(rows||'<div class="empty">ยังไม่มีประกาศ</div>')+'</section>');
+ const form=document.getElementById('announcementForm'),type=document.getElementById('announcementButtonType'),internal=document.getElementById('announcementInternalWrap'),external=document.getElementById('announcementExternalWrap');
+ const sync=()=>{internal.classList.toggle('hidden',type.value!=='internal');external.classList.toggle('hidden',type.value!=='external')};type.onchange=sync;sync();
+ const preview=document.getElementById('previewAnnouncement');preview.onclick=async()=>{
+  const title=form.elements.title.value.trim()||'ตัวอย่างหัวข้อแจ้งเตือน',body=form.elements.body.value.trim()||'ตัวอย่างเนื้อหาประกาศ',label=form.elements.button_label.value.trim()||'รับทราบ',image=form.elements.image.files[0],attachment=form.elements.attachment.files[0];
+  const imageUrl=image?URL.createObjectURL(image):null,buttonType=type.value,target=buttonType==='internal'?form.elements.internal_target.value:form.elements.external_target.value;
+  const attachmentText=attachment?'<p>ไฟล์แนบ: '+esc(attachment.name)+'</p>':'';
+  await Swal.fire({title:esc(title),html:'<div style="text-align:left;white-space:pre-wrap">'+esc(body)+'</div>'+(imageUrl?'<img src="'+imageUrl+'" style="max-width:100%;max-height:240px;object-fit:contain;margin-top:10px">':'')+attachmentText,confirmButtonText:buttonType==='none'?'รับทราบ':esc(label),showCancelButton:true,cancelButtonText:'ปิด',confirmButtonColor:'#760d35'});
+  if(imageUrl)URL.revokeObjectURL(imageUrl);
+  if(buttonType!=='none'&&target)notify('ตัวอย่างปลายทาง: '+target,'info');
+ };
+ form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button[type=submit]');button.disabled=true;try{
+  const payload=new FormData(form);payload.delete('internal_target');payload.delete('external_target');payload.set('button_target',type.value==='internal'?form.elements.internal_target.value:type.value==='external'?form.elements.external_target.value:'');
+  const response=await fetch('/api/announcements',{method:'POST',body:payload,credentials:'include'}),data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||'ส่งประกาศไม่สำเร็จ');
+  notify('เผยแพร่ประกาศเรียบร้อยแล้ว');await renderAnnouncements();
+ }catch(error){notify(error.message||'ส่งประกาศไม่สำเร็จ','error')}finally{button.disabled=false}};
+ document.querySelectorAll('[data-announcement-delete]').forEach(button=>button.onclick=async()=>{const ok=window.Swal?await Swal.fire({icon:'warning',title:'ยกเลิกประกาศนี้?',showCancelButton:true,confirmButtonText:'ยกเลิกประกาศ',cancelButtonText:'กลับ',confirmButtonColor:'#b42318'}).then(x=>x.isConfirmed):window.confirm('ยกเลิกประกาศนี้หรือไม่');if(!ok)return;try{await api('/announcements',{method:'DELETE',body:JSON.stringify({id:button.dataset.announcementDelete})});await renderAnnouncements()}catch(error){notify(error.message,'error')}});
+}
+
 async function renderSettings(){
  const d=await api('/settings'),v=d.settings||{},admin=window.ssUser.role==='super_admin';
  const sidebarSize=Number(v.logo_scale||150),loginSize=Number(v.login_logo_scale||100);
