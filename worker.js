@@ -141,7 +141,7 @@ function wireNavigation(){
  const access={dashboard:['super_admin','president','vice_president','treasurer','member'],finance:['super_admin','treasurer','president'],contributions:['super_admin','treasurer','president','vice_president','member'],reimbursements:['super_admin','treasurer','president','vice_president','member'],projects:['super_admin','president','vice_president','treasurer','member'],documents:['super_admin','president','vice_president','treasurer'],reports:['super_admin','president','treasurer'],members:['super_admin','president','vice_president'],settings:['super_admin'],audit:['super_admin'],announcements:['super_admin']}
  document.querySelectorAll('[data-view]').forEach(function(b){const allowed=(access[b.dataset.view]||[]).includes(role);b.hidden=!allowed;b.onclick=function(){if(allowed){closeSidebar();loadView(b.dataset.view)}}});
  const logout=document.getElementById('logout');
- if(logout)logout.onclick=async function(){try{await api('/logout',{method:'POST'});if(chart){chart.destroy();chart=null}loginView()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
+ if(logout)logout.onclick=async function(){try{await api('/logout',{method:'POST'});stopFinancialYearWatcher();if(chart){chart.destroy();chart=null}loginView()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
  const hamb=document.getElementById('hamb'),sidebar=document.getElementById('sidebar'),backdrop=document.getElementById('sidebarBackdrop');
  if(hamb&&sidebar)hamb.onclick=function(){const opening=!sidebar.classList.contains('open');if(opening){if(window.history)window.history.pushState({ssMenuOpen:true},'',window.location.href);sidebar.classList.add('open');if(backdrop)backdrop.classList.add('open')}else closeSidebar();hamb.setAttribute('aria-expanded',String(opening))};
  if(backdrop)backdrop.onclick=closeSidebar;
@@ -362,9 +362,10 @@ async function waitForYearSwitch(state){
 }
 async function showYearUpdateGate(state){
  const target=Number(state.notice?.to_year||state.current_year),from=Number(state.notice?.from_year||0);
- const html='<div style="text-align:left;line-height:1.65"><p>ผู้ดูแลระบบสูงสุดได้ดำเนินการเปลี่ยนปีการเงินของระบบเป็น <b>พ.ศ. '+target+'</b> แล้ว</p><p>หากท่านเห็นว่าการเปลี่ยนแปลงดังกล่าวเกิดจากข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบเพื่อสอบถามและตรวจสอบข้อมูลก่อนดำเนินการ</p><p style="font-weight:700;color:#9b1747">โปรดอย่ากดปุ่ม “อัปเดตระบบ” จนกว่าจะมั่นใจว่าการเปลี่ยนแปลงปีการเงินถูกต้อง</p></div>';
+ const message='ผู้ดูแลระบบได้เปลี่ยนปีการเงินจาก พ.ศ. '+(from||'ไม่ระบุ')+' เป็น พ.ศ. '+target+' แล้ว';
+ const html='<div style="text-align:left;line-height:1.65"><p>'+esc(message)+'</p><p>กรุณากด “อัปเดตระบบ” เพื่อยืนยันการรับทราบและเปิดใช้งานระบบบัญชีในปีการเงินใหม่</p><p style="font-weight:700;color:#9b1747">หน้าต่างแจ้งเตือนนี้ไม่สามารถปิดหรือข้ามได้</p></div>';
  if(window.Swal){
-  const result=await Swal.fire({icon:'warning',title:'แจ้งเตือนระบบ',html,confirmButtonText:'อัปเดตระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false,allowEscapeKey:false,allowEnterKey:true,showCancelButton:false,showCloseButton:false});
+  const result=await Swal.fire({icon:'warning',title:'แจ้งเตือนระบบ',html,confirmButtonText:'อัปเดตระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false,allowEscapeKey:false,allowEnterKey:false,showCancelButton:false,showCloseButton:false});
   if(!result.isConfirmed)return false;
   Swal.fire({title:'กำลังอัปเดตระบบบัญชี',html:'<p id="yearUpdateMessage">กำลังตรวจสอบปีการเงิน พ.ศ. '+target+'</p><div style="height:12px;background:#eee;border-radius:20px;overflow:hidden"><div id="yearUpdateBar" style="height:100%;width:20%;background:#760d35;transition:width .25s"></div></div><p id="yearUpdatePercent" style="font-weight:700">20%</p>',allowOutsideClick:false,allowEscapeKey:false,showConfirmButton:false,didOpen:()=>Swal.showLoading()});
   try{
@@ -375,11 +376,54 @@ async function showYearUpdateGate(state){
    await new Promise(resolve=>setTimeout(resolve,250));
    if(bar)bar.style.width='100%';if(pct)pct.textContent='100%';
    await new Promise(resolve=>setTimeout(resolve,250));
-   await Swal.fire({icon:'success',title:'อัปเดตระบบเรียบร้อยแล้ว',text:'ขณะนี้ระบบพร้อมใช้งานในปีการเงิน พ.ศ. '+target,confirmButtonColor:'#760d35',allowOutsideClick:false});
+   await Swal.fire({icon:'success',title:'อัปเดตระบบเรียบร้อยแล้ว',text:'ขณะนี้ระบบพร้อมใช้งานในปีการเงิน พ.ศ. '+target,confirmButtonColor:'#760d35',allowOutsideClick:false,allowEscapeKey:false});
    return true;
-  }catch(error){await Swal.fire({icon:'error',title:'ไม่สามารถอัปเดตระบบได้',text:error.message||'กรุณาติดต่อผู้ดูแลระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false});return false}
+  }catch(error){await Swal.fire({icon:'error',title:'ไม่สามารถอัปเดตระบบได้',text:error.message||'กรุณาติดต่อผู้ดูแลระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false,allowEscapeKey:false});return false}
  }
- window.alert('แจ้งเตือนระบบ: ผู้ดูแลระบบสูงสุดได้เปลี่ยนปีการเงินเป็น พ.ศ. '+target+' แล้ว หากเห็นว่าการเปลี่ยนแปลงเกิดจากข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบ และโปรดอย่ากดอัปเดตระบบจนกว่าจะได้รับการยืนยัน');await api('/financial-years/update',{method:'POST',body:'{}'});window.alert('อัปเดตระบบเรียบร้อยแล้ว');return true;
+ return await new Promise(resolve=>{
+  const overlay=document.createElement('div');
+  overlay.id='financialYearUpdateGate';
+  overlay.setAttribute('role','alertdialog');
+  overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-labelledby','financialYearUpdateTitle');
+  Object.assign(overlay.style,{position:'fixed',inset:'0',zIndex:'999999',background:'rgba(20,8,13,.78)',display:'grid',placeItems:'center',padding:'20px'});
+  const panel=document.createElement('section');
+  Object.assign(panel.style,{width:'min(560px,100%)',background:'#fff',borderRadius:'20px',padding:'28px',boxShadow:'0 20px 70px rgba(0,0,0,.3)',color:'#282126',fontFamily:'inherit',lineHeight:'1.65'});
+  const heading=document.createElement('h2');heading.id='financialYearUpdateTitle';heading.textContent='แจ้งเตือนระบบ';Object.assign(heading.style,{margin:'0 0 12px',color:'#760d35',fontSize:'26px'});
+  const body=document.createElement('p');body.textContent=message;Object.assign(body.style,{fontSize:'19px',fontWeight:'700',margin:'0 0 12px'});
+  const note=document.createElement('p');note.textContent='กรุณากด “อัปเดตระบบ” เพื่อยืนยันการรับทราบและเปิดใช้งานระบบบัญชีในปีการเงินใหม่ หน้าต่างนี้ไม่สามารถปิดหรือข้ามได้';note.style.margin='0 0 20px';
+  const status=document.createElement('p');status.setAttribute('role','status');status.style.color='#9b1747';status.style.minHeight='24px';
+  const button=document.createElement('button');button.type='button';button.textContent='อัปเดตระบบ';Object.assign(button.style,{width:'100%',border:'0',borderRadius:'28px',padding:'13px 20px',background:'#760d35',color:'#fff',fontWeight:'700',fontSize:'17px',cursor:'pointer'});
+  panel.append(heading,body,note,button,status);overlay.append(panel);
+  const blockDismiss=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation()}else if(e.key==='Tab'){e.preventDefault();button.focus()}};
+  document.addEventListener('keydown',blockDismiss,true);
+  overlay.addEventListener('click',e=>{if(e.target===overlay){e.preventDefault();e.stopPropagation()}});
+  button.addEventListener('click',async()=>{
+   button.disabled=true;button.textContent='กำลังอัปเดตระบบ...';status.textContent='กำลังตรวจสอบคลังข้อมูลและยืนยันปีการเงิน';
+   try{await api('/financial-years/update',{method:'POST',body:JSON.stringify({})});document.removeEventListener('keydown',blockDismiss,true);overlay.remove();resolve(true)}
+   catch(error){status.textContent=error.message||'ไม่สามารถอัปเดตระบบได้ กรุณาลองอีกครั้ง';button.disabled=false;button.textContent='ลองอัปเดตอีกครั้ง';button.focus()}
+  });
+  document.body.append(overlay);button.focus();
+ });
+}
+let financialYearWatchTimer=null,financialYearGateBusy=false;
+function stopFinancialYearWatcher(){
+ if(financialYearWatchTimer)clearInterval(financialYearWatchTimer);
+ financialYearWatchTimer=null;financialYearGateBusy=false;
+}
+function startFinancialYearWatcher(){
+ if(!window.ssUser||window.ssUser.role==='super_admin'){stopFinancialYearWatcher();return}
+ if(financialYearWatchTimer)return;
+ financialYearWatchTimer=setInterval(async()=>{
+  if(financialYearGateBusy)return;
+  financialYearGateBusy=true;
+  try{
+   const state=await api('/financial-years/state');
+   if(state.lock_active){const ready=await waitForYearSwitch(state);if(ready)await window.dashboard();return}
+   if(state.needs_update){const updated=await showYearUpdateGate(state);if(updated)await window.dashboard()}
+  }catch(error){console.warn('[SSFinance] financial-year status check failed',error)}
+  finally{financialYearGateBusy=false}
+ },5000);
 }
 async function showUserAnnouncements(){
  if(!window.Swal)return;
@@ -428,9 +472,10 @@ async function renderSettings(){
  '<section class="card"><h3>โลโก้หน้าเข้าสู่ระบบ</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ที่หน้า Login โดยไม่กระทบโลโก้แถบเมนู</p><div class="logo-preview--login" id="loginLogoPreviewBox" style="--login-logo-scale:'+loginSize+'"><img id="loginLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้หน้าเข้าสู่ระบบ"><div class="logo-placeholder" id="loginLogoPlaceholder">ตัวอย่างโลโก้หน้าเข้าสู่ระบบ</div></div><label for="loginLogoScale">ขนาดโลโก้หน้า Login <strong id="loginLogoScaleValue">'+loginSize+'%</strong></label><input class="field" id="loginLogoScale" type="range" min="60" max="220" step="5" value="'+loginSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveLoginLogoScale">บันทึกขนาดโลโก้หน้า Login</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>โลโก้แถบเมนู</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ในแถบเมนูด้านข้าง โดยไม่กระทบหน้า Login</p><div class="logo-preview--sidebar" id="sidebarLogoPreviewBox" style="--logo-scale:'+sidebarSize+'"><img id="sidebarLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้แถบเมนู"><div class="logo-placeholder" id="sidebarLogoPlaceholder">ตัวอย่างโลโก้แถบเมนู</div></div><label for="sidebarLogoScale">ขนาดโลโก้แถบเมนู <strong id="sidebarLogoScaleValue">'+sidebarSize+'%</strong></label><input class="field" id="sidebarLogoScale" type="range" min="80" max="220" step="5" value="'+sidebarSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveSidebarLogoScale">บันทึกขนาดโลโก้แถบเมนู</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>ไฟล์โลโก้สาขา</h3><p class="muted">อัปโหลดไฟล์เดียวเพื่อใช้ร่วมกันทั้งหน้า Login และแถบเมนู รองรับ PNG, JPG และ WebP ไม่เกิน 5 MB</p>'+(admin?'<form id="logoForm"><label>เลือกไฟล์โลโก้</label><input class="field" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required><button class="primary" type="submit">อัปโหลดและเปลี่ยนโลโก้</button></form>':'<p class="muted">บัญชีนี้สามารถดูโลโก้ได้เท่านั้น</p>')+'</section><section class="card"><h3>ฟอนต์เอกสาร PDF</h3><p class="muted">สถานะ: '+(v.font_object_key?'ติดตั้งฟอนต์แล้ว':'ยังไม่ได้ติดตั้งฟอนต์')+'</p>'+(admin?'<form id="fontForm"><label>เลือกไฟล์ TH Sarabun PSK (.ttf)</label><input class="field" type="file" name="font" accept=".ttf,font/ttf,application/x-font-ttf" required><button class="primary" type="submit">อัปโหลดฟอนต์สำหรับ PDF</button></form>':'<p class="muted">เฉพาะผู้ดูแลสูงสุดสามารถอัปโหลดหรือเปลี่ยนฟอนต์ได้</p>')+'</section><section class="card"><h3>การตั้งค่าเงินสมทบ</h3><form id="settingsForm"><label>อัตราเงินสมทบต่อสัปดาห์ (บาท)</label><input class="field" name="contribution_amount" type="number" min="0" step="0.01" value="'+esc(v.contribution_amount||'0')+'" '+(admin?'':'disabled')+'><label>วันครบกำหนด (กำหนดเริ่มต้น: วันจันทร์)</label><select class="field" name="contribution_due_day" '+(admin?'':'disabled')+'>'+['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์'].map((n,i)=>'<option value="'+i+'" '+(String(v.contribution_due_day??1)===String(i)?'selected':'')+'>'+n+'</option>').join('')+'</select><label>เวลาครบกำหนด</label><input class="field" name="contribution_due_time" type="time" value="'+esc(v.contribution_due_time||'23:59')+'" '+(admin?'':'disabled')+'><label>ค่าปรับต่อวัน (บาท)</label><input class="field" name="late_fee_per_day" type="number" min="0" step="0.01" value="'+esc(v.late_fee_per_day??'5')+'" '+(admin?'':'disabled')+'>'+ (admin?'<button class="primary">บันทึกการตั้งค่า</button>':'<p class="muted">บัญชีนี้สามารถดูการตั้งค่าได้เท่านั้น</p>')+'</form></section>');
 
  const yearState=await api('/financial-years/state');
- const yearOptions=(yearState.years||[]).map(y=>'<option value="'+y.year+'" '+(Number(y.year)===Number(yearState.current_year)?'disabled':'')+'>'+y.year+' พ.ศ. — '+esc(y.status==='active'?'ปีที่ใช้งานอยู่':y.has_archive?'มีคลังข้อมูลย้อนหลัง':'ยังไม่มีข้อมูลย้อนหลัง')+'</option>').join('');
- const yearRows=(yearState.years||[]).map(y=>'<tr><td>'+y.year+'</td><td>'+(Number(y.year)===Number(yearState.current_year)?'<span style="color:#16834b;font-weight:700">ปีปัจจุบัน</span>':esc(y.status==='archived'?'จัดเก็บแล้ว':'พร้อมใช้งาน'))+'</td><td>'+(y.has_archive?'มีข้อมูลย้อนหลัง':'ยังไม่มีคลัง')+'</td><td>'+(y.archived_at?esc(y.archived_at):'—')+'</td></tr>').join('');
- const yearCard='<section class="card" id="financialYearCard"><h3>การเงินประจำปี</h3><p>ปีการเงินที่กำลังใช้งาน: <strong>พ.ศ. '+Number(yearState.current_year)+'</strong></p><form id="addFinancialYearForm"><label>เพิ่มปีการเงิน (พ.ศ.)</label><input class="field" type="number" name="year" min="2400" max="2700" step="1" required placeholder="เช่น 2570"><button class="action" type="submit">เพิ่มปีการเงิน</button></form><hr><form id="yearSwitchForm"><label>เลือกปีการเงินที่ต้องการเผยแพร่</label><select class="field" name="target_year" required>'+(yearOptions||'<option value="">ยังไม่มีปีอื่นให้เลือก</option>')+'</select><p class="muted">เมื่อเผยแพร่ ระบบจะสำรองข้อมูลปีที่ใช้งานอยู่ทั้งหมด ตรวจสอบคลังข้อมูลของปีเป้าหมาย และเปลี่ยนชุดข้อมูลกลางให้ทุกบัญชีพร้อมกัน ผู้ใช้รายอื่นจะได้รับประกาศและต้องกดอัปเดตระบบก่อนใช้งาน</p><button class="primary" type="submit" '+(yearOptions?'':'disabled')+'>บันทึกและเผยแพร่</button></form><h3 style="margin-top:22px">ประวัติปีการเงิน</h3>'+table(['ปี พ.ศ.','สถานะ','คลังข้อมูล','วันที่สำรอง'],yearRows,'ยังไม่มีประวัติปีการเงิน')+'<p class="muted">ข้อมูลปีเก่าจะถูกจัดเก็บเป็นไฟล์ Archive แบบบีบอัดใน R2 พร้อมตรวจสอบความถูกต้องด้วย SHA-256 โดยไม่ลบไฟล์หลักฐานต้นฉบับ</p></section>';
+ const yearOptions=(yearState.years||[]).map(y=>{const current=Number(y.year)===Number(yearState.current_year),missingHistoricalArchive=Number(y.year)<Number(yearState.current_year)&&!y.has_archive,disabled=current||missingHistoricalArchive,label=current?'ปีที่ใช้งานอยู่':y.has_archive?'มีคลังข้อมูลย้อนหลัง':missingHistoricalArchive?'ไม่มีคลังย้อนหลัง — เผยแพร่ไม่ได้':'ปีใหม่ — เริ่มต้นข้อมูลใหม่';return '<option value="'+y.year+'" '+(disabled?'disabled':'')+'>'+y.year+' พ.ศ. — '+esc(label)+'</option>'}).join('');
+ const canPublishYear=(yearState.years||[]).some(y=>Number(y.year)!==Number(yearState.current_year)&&(Number(y.year)>Number(yearState.current_year)||!!y.has_archive));
+ const yearRows=(yearState.years||[]).map(y=>{const current=Number(y.year)===Number(yearState.current_year),missingHistoricalArchive=Number(y.year)<Number(yearState.current_year)&&!y.has_archive,status=current?'<span style="color:#16834b;font-weight:700">ปีปัจจุบัน</span>':missingHistoricalArchive?'ไม่มี Archive — เผยแพร่ย้อนหลังไม่ได้':y.status==='archived'?'จัดเก็บแล้ว':'พร้อมใช้งาน';return '<tr><td>'+y.year+'</td><td>'+status+'</td><td>'+(y.has_archive?'มีข้อมูลย้อนหลัง':'ยังไม่มีคลัง')+'</td><td>'+(y.archived_at?esc(y.archived_at):'—')+'</td></tr>'}).join('');
+ const yearCard='<section class="card" id="financialYearCard"><h3>การเงินประจำปี</h3><p>ปีการเงินที่กำลังใช้งาน: <strong>พ.ศ. '+Number(yearState.current_year)+'</strong></p><form id="addFinancialYearForm"><label>เพิ่มปีการเงิน (พ.ศ.)</label><input class="field" type="number" name="year" min="2400" max="2700" step="1" required placeholder="เช่น 2570"><button class="action" type="submit">เพิ่มปีการเงิน</button></form><hr><form id="yearSwitchForm"><label>เลือกปีการเงินที่ต้องการเผยแพร่</label><select class="field" name="target_year" required>'+(yearOptions||'<option value="">ยังไม่มีปีอื่นให้เลือก</option>')+'</select><p class="muted">เมื่อเผยแพร่ ระบบจะสำรองข้อมูลปีที่ใช้งานอยู่ทั้งหมด ตรวจสอบคลังข้อมูลของปีเป้าหมาย และเปลี่ยนชุดข้อมูลกลางให้ทุกบัญชีพร้อมกัน ผู้ใช้รายอื่นจะได้รับแจ้งเตือนแบบปิดไม่ได้และต้องกดอัปเดตระบบก่อนใช้งาน ปีที่เก่ากว่าปัจจุบันจะเผยแพร่ได้เฉพาะเมื่อมีคลังข้อมูลย้อนหลังที่บันทึกไว้แล้ว</p><button class="primary" type="submit" '+(canPublishYear?'':'disabled')+'>บันทึกและเผยแพร่</button></form><h3 style="margin-top:22px">ประวัติปีการเงิน</h3>'+table(['ปี พ.ศ.','สถานะ','คลังข้อมูล','วันที่สำรอง'],yearRows,'ยังไม่มีประวัติปีการเงิน')+'<p class="muted">ข้อมูลปีเก่าจะถูกจัดเก็บเป็นไฟล์ Archive แบบบีบอัดใน R2 พร้อมตรวจสอบความถูกต้องด้วย SHA-256 โดยไม่ลบไฟล์หลักฐานต้นฉบับ</p></section>';
  document.getElementById('pageContent').insertAdjacentHTML('beforeend',yearCard);
  document.getElementById('pageContent').insertAdjacentHTML('beforeend','<section class="card" id="yearArchiveBrowser"><h3>คลังข้อมูลย้อนหลัง (ผู้ดูแลระบบสูงสุด)</h3><label>ปีการเงิน</label><select class="field" id="archiveBrowseYear">'+(yearState.years||[]).filter(y=>y.has_archive).map(y=>'<option value="'+y.year+'">พ.ศ. '+y.year+'</option>').join('')+'</select><label>หมวดข้อมูล</label><select class="field" id="archiveBrowseResource"><option value="projects">โครงการและกิจกรรม</option><option value="documents">เอกสารและไฟล์</option><option value="transactions">รายการการเงิน</option><option value="contribution_periods">รอบเงินสมทบ</option><option value="contributions">การชำระเงินสมทบ</option><option value="reimbursements">คำขอเบิกจ่าย</option><option value="bank_accounts">บัญชีธนาคาร</option><option value="reimbursement_approvals">ประวัติการอนุมัติเบิกจ่าย</option><option value="audit">ประวัติการดำเนินการ</option><option value="users">ข้อมูลบัญชีผู้ใช้ ณ ปีนั้น</option></select><button class="action" type="button" id="browseYearArchive">แสดงข้อมูลย้อนหลัง</button><div id="archiveBrowseResults" style="margin-top:14px"></div></section>');
  const browseArchive=document.getElementById('browseYearArchive');browseArchive.onclick=async()=>{
@@ -502,7 +547,7 @@ const notificationData=await api('/notifications');const notificationBox=documen
  document.getElementById('memberGoContributions').onclick=()=>loadView('contributions');
  document.getElementById('memberGoReimbursements').onclick=()=>loadView('reimbursements');
  document.getElementById('memberGoProjects').onclick=()=>loadView('projects');
-}window.ssUser=me.user;window.ssDashboardContent=document.getElementById('pageContent').innerHTML;drawDashboardChart(s);wireNavigation();await showUserAnnouncements();
+}window.ssUser=me.user;window.ssDashboardContent=document.getElementById('pageContent').innerHTML;drawDashboardChart(s);wireNavigation();await showUserAnnouncements();startFinancialYearWatcher();
 };
 initLogoImages(app);bindLoginForm(document.getElementById('login'));
 async function showDashboardLoadError(error){
@@ -760,6 +805,8 @@ if(url.pathname==='/api/financial-years/publish'&&request.method==='POST'){
  if(!Number.isInteger(target)||target<2400||target>2700)return json({message:'ปีการเงินที่เลือกไม่ถูกต้อง'},400);
  if(target===source)return json({message:'ปีที่เลือกเป็นปีการเงินปัจจุบันอยู่แล้ว'},409);
  if(!await env.DB.prepare('SELECT year FROM financial_years WHERE year=?').bind(target).first())return json({message:'กรุณาเพิ่มปีการเงินนี้ก่อนเผยแพร่'},404);
+ const targetArchive=await env.DB.prepare('SELECT archive_key,checksum FROM financial_year_archives WHERE year=?').bind(target).first();
+ if(target<source&&!targetArchive)return json({message:'ไม่สามารถเผยแพร่ปีการเงินย้อนหลัง พ.ศ. '+target+' ได้ เนื่องจากยังไม่มีคลังข้อมูลของปีนั้น ระบบจะไม่สร้างข้อมูลย้อนหลังจากยอดปัจจุบันเพื่อป้องกันข้อมูลคลาดเคลื่อน'},409);
  const jobId=crypto.randomUUID(),lock=await env.DB.prepare("UPDATE settings SET value=? WHERE key='year_switch_lock' AND value=''").bind(jobId).run();
  if(!(lock.meta?.changes||0))return json({message:'มีการเปลี่ยนปีการเงินกำลังดำเนินการอยู่'},409);
  try{await env.DB.prepare("INSERT INTO financial_year_jobs(id,source_year,target_year,job_type,status,phase,progress,message,actor_id) VALUES(?,?,?,'publish','queued','queued',0,'กำลังเตรียมการเผยแพร่',?)").bind(jobId,source,target,u.id).run()}catch(error){await putYearSetting(env,'year_switch_lock','');throw error}
