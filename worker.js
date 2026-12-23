@@ -364,7 +364,7 @@ async function showDashboardLoadError(error){
  const message=String(error&&error.message||'เกิดข้อผิดพลาด ไม่สามารถโหลดข้อมูลหน้าแรกได้');
  app.innerHTML='<main class="login" style="min-height:100vh;grid-template-columns:1fr"><section class="login-card" style="max-width:760px"><h2><i class="fa-solid fa-triangle-exclamation"></i> เข้าสู่ระบบแล้ว แต่โหลดหน้าแรกไม่สำเร็จ</h2><p class="sub">ระบบยืนยันบัญชีผู้ใช้แล้ว แต่พบปัญหาขณะเรียกข้อมูลหน้า Dashboard</p><div role="alert" style="padding:14px;border:1px solid #e6b6c0;background:#fff5f6;border-radius:12px;color:#8b153c;overflow-wrap:anywhere">'+esc(message)+'</div><button id="retryDashboard" class="primary" type="button" style="margin-top:18px">ลองโหลดหน้าแรกอีกครั้ง</button><button id="logoutAfterDashboardError" class="action" type="button" style="margin-top:10px;width:100%">กลับไปหน้าเข้าสู่ระบบ</button></section></main>';
  const retry=document.getElementById('retryDashboard');
- if(retry)retry.onclick=async()=>{retry.disabled=true;try{await dashboard()}catch(err){await showDashboardLoadError(err)}};
+ if(retry)retry.onclick=async()=>{retry.disabled=true;try{await window.dashboard()}catch(err){await showDashboardLoadError(err)}};
  const logout=document.getElementById('logoutAfterDashboardError');
  if(logout)logout.onclick=()=>{fetch('/api/logout',{method:'POST',credentials:'include'}).finally(()=>location.replace('/'))};
 }
@@ -379,7 +379,7 @@ async function showDashboardLoadError(error){
   }
   return;
  }
- try{await dashboard()}
+ try{await window.dashboard()}
  catch(err){await showDashboardLoadError(err)}
 })();
 </script><script>
