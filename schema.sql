@@ -1,7 +1,7 @@
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users (
  id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
- password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('super_admin','president','vice_president','treasurer','finance_officer','auditor','member')),
+ password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('super_admin','president','vice_president','treasurer','member')),
  student_id TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS sessions (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS bank_accounts (
- id TEXT PRIMARY KEY, bank_name TEXT NOT NULL, account_name TEXT NOT NULL, purpose TEXT NOT NULL,
+ id TEXT PRIMARY KEY, bank_name TEXT NOT NULL, account_name TEXT NOT NULL, account_number TEXT NOT NULL DEFAULT '', purpose TEXT NOT NULL,
  opening_balance INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS transactions (
@@ -31,7 +31,7 @@ INSERT OR IGNORE INTO bank_accounts(id,bank_name,account_name,purpose,opening_ba
  ('ktb-main','ธนาคารกรุงไทย','บัญชีเงินกองกลางของสาขา','เงินกองกลาง',0),
  ('kbank-activity','ธนาคารกสิกรไทย','บัญชีเงินกิจกรรม','เงินกิจกรรม',0);
 INSERT OR IGNORE INTO settings(key,value) VALUES
- ('contribution_amount','0'),('contribution_due_day','3'),('contribution_due_time','23:59'),('late_fee_per_day','5');
+ ('contribution_amount','0'),('contribution_due_day','1'),('contribution_due_time','23:59'),('late_fee_per_day','5');
 
 CREATE TABLE IF NOT EXISTS contribution_periods (
  id TEXT PRIMARY KEY, title TEXT NOT NULL, week_start TEXT NOT NULL, due_at TEXT NOT NULL,
@@ -72,5 +72,6 @@ CREATE TABLE IF NOT EXISTS user_notification_preferences (
 );
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(transaction_date);
 CREATE INDEX IF NOT EXISTS idx_contribution_payments_period ON contribution_payments(period_id,status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contribution_week_start_unique ON contribution_periods(week_start);
 CREATE INDEX IF NOT EXISTS idx_reimbursements_status ON reimbursement_requests(status,created_at);
 CREATE INDEX IF NOT EXISTS idx_documents_category ON documents(category,created_at);
