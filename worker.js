@@ -675,7 +675,8 @@ export default {async scheduled(controller,env,ctx){
   const settings=Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]));
   const amount=Math.round(Number(settings.contribution_amount||0)*100),dueDay=Number(settings.contribution_due_day??1);
   if(!Number.isSafeInteger(amount)||amount<=0)return;
-  const local=new Date(Date.now()+7*60*60*1000);
+  const local=new Date(Date.now()+7*60*60*1000),activeYear=Number(await yearSetting(env,'current_financial_year',String(local.getUTCFullYear()+543)));
+  if(activeYear!==local.getUTCFullYear()+543)return;
   if(local.getUTCDay()!==dueDay)return;
   const date=[local.getUTCFullYear(),String(local.getUTCMonth()+1).padStart(2,'0'),String(local.getUTCDate()).padStart(2,'0')].join('-');
   const exists=await env.DB.prepare('SELECT id FROM contribution_periods WHERE week_start=?').bind(date).first();
