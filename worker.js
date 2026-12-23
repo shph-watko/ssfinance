@@ -363,7 +363,7 @@ async function showYearUpdateGate(state){
    return true;
   }catch(error){await Swal.fire({icon:'error',title:'ไม่สามารถอัปเดตระบบได้',text:error.message||'กรุณาติดต่อผู้ดูแลระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false});return false}
  }
- window.alert('แจ้งเตือนระบบ\nผู้ดูแลระบบสูงสุดได้เปลี่ยนปีการเงินเป็น พ.ศ. '+target+' แล้ว\nหากเห็นว่าเป็นข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบ และโปรดอย่ากดอัปเดตระบบจนกว่าจะได้รับการยืนยัน');await api('/financial-years/update',{method:'POST',body:'{}'});window.alert('อัปเดตระบบเรียบร้อยแล้ว');return true;
+ window.alert('แจ้งเตือนระบบ: ผู้ดูแลระบบสูงสุดได้เปลี่ยนปีการเงินเป็น พ.ศ. '+target+' แล้ว หากเห็นว่าการเปลี่ยนแปลงเกิดจากข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบ และโปรดอย่ากดอัปเดตระบบจนกว่าจะได้รับการยืนยัน');await api('/financial-years/update',{method:'POST',body:'{}'});window.alert('อัปเดตระบบเรียบร้อยแล้ว');return true;
 }
 async function showUserAnnouncements(){
  if(!window.Swal)return;
@@ -376,7 +376,7 @@ async function showUserAnnouncements(){
   const response=await Swal.fire({title:esc(item.title),html:body,width:620,confirmButtonText:hasButton?esc(item.button_label):'รับทราบ',confirmButtonColor:'#760d35',showCancelButton:true,cancelButtonText:'ปิด',cancelButtonColor:'#777',imageUrl:null});
   await api('/announcements/'+encodeURIComponent(item.id)+'/read',{method:'POST',body:JSON.stringify({})}).catch(()=>{});
   if(response.isConfirmed&&hasButton){
-   if(item.button_type==='external'){const target=String(item.button_target);if(/^https:\/\//i.test(target))window.location.assign(target)}
+   if(item.button_type==='external'){const target=String(item.button_target);if(target.toLowerCase().startsWith('https://'))window.location.assign(target)}
    else if(['dashboard','finance','contributions','reimbursements','projects','documents','reports','members','settings','audit','announcements'].includes(item.button_target))await loadView(item.button_target);
   }
  }
