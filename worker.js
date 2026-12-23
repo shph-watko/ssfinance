@@ -79,7 +79,7 @@ function updateHeaderClock(){
  if(time)time.textContent=new Intl.DateTimeFormat('th-TH',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Asia/Bangkok'}).format(now)+' น.';
 }
 function startHeaderClock(){if(headerClockTimer)clearInterval(headerClockTimer);updateHeaderClock();headerClockTimer=setInterval(updateHeaderClock,1000)}
-async function api(path,opts={}){const r=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้');return d}
+async function api(path,opts={}){const r=await fetch('/api'+path,{credentials:'include',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้');return d}
 function money(n){return new Intl.NumberFormat('th-TH',{style:'currency',currency:'THB'}).format((n||0)/100)}
 function initLogoImages(root=document){fetch('/api/branding/config').then(r=>r.ok?r.json():null).then(config=>{if(!config)return;document.querySelectorAll('.brandmark[data-logo-scope="sidebar"]').forEach(el=>el.style.setProperty('--logo-scale',String(config.logo_scale||150)));document.querySelectorAll('.brandmark[data-logo-scope="login"]').forEach(el=>el.style.setProperty('--login-logo-scale',String(config.login_logo_scale||100)))}).catch(()=>{});root.querySelectorAll('[data-logo]').forEach(img=>{const fallback=img.parentElement?.querySelector('[data-logo-fallback]');img.onload=()=>{img.style.display='block';if(fallback)fallback.style.display='none'};img.onerror=()=>{img.style.display='none';if(fallback)fallback.style.display=''};if(img.complete&&img.naturalWidth>0)img.onload()})}
 initLogoImages(app);
@@ -105,18 +105,18 @@ function bindLoginForm(f){
   e.preventDefault();
   const b=f.querySelector('button'),username=f.elements.namedItem('username').value.trim(),password=f.elements.namedItem('password').value;
   b.disabled=true;
+  const errorBox=document.getElementById('loginError');
+  if(errorBox){errorBox.textContent='';errorBox.style.display='none'}
   try{
-   await api('/login',{method:'POST',body:JSON.stringify({username,password,remember:remember.checked&&rememberConfirmed})});
-   const session=await api('/me');
-   if(!session.user)throw new Error('ยืนยันเซสชันไม่สำเร็จ กรุณาลองเข้าสู่ระบบอีกครั้ง');
-   await dashboard();
+   await api('/login',{method:'POST',credentials:'include',body:JSON.stringify({username,password,remember:remember.checked&&rememberConfirmed})});
+   window.location.replace('/?login=success');
   }catch(err){
    const message='ไม่สามารถเข้าสู่ระบบได้: '+(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้');
-   const errorBox=document.getElementById('loginError');
    if(errorBox){errorBox.textContent=message;errorBox.style.display='block'}
    if(window.Swal)Swal.fire({icon:'error',title:'ไม่สามารถเข้าสู่ระบบได้',text:err.message||'เกิดข้อผิดพลาด',confirmButtonColor:'#760d35'});
    else window.alert(message);
-  }finally{b.disabled=false}
+   b.disabled=false;
+  }
  });
 }
 function loginView(){
@@ -360,7 +360,7 @@ const notificationData=await api('/notifications');const notificationBox=documen
 }window.ssUser=me.user;window.ssDashboardContent=document.getElementById('pageContent').innerHTML;drawDashboardChart(s);wireNavigation();
 }
 initLogoImages(app);bindLoginForm(document.getElementById('login'));
-(async()=>{try{await api('/me');await dashboard()}catch{if(!document.getElementById('login'))loginView()}})();
+(async()=>{try{await api('/me');await dashboard()}catch(err){if(!document.getElementById('login'))loginView();if(new URLSearchParams(location.search).get('login')==='success'){const box=document.getElementById('loginError');if(box){box.textContent='เข้าสู่ระบบแล้ว แต่เบราว์เซอร์ไม่ส่ง Session กลับมา กรุณาอนุญาตคุกกี้สำหรับเว็บไซต์นี้แล้วลองใหม่';box.style.display='block'}}}})();
 </script></body></html>`;
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const roleLabels={super_admin:'ผู้ดูแลระบบสูงสุด',president:'ประธานสาขา',vice_president:'รองประธานสาขา',treasurer:'เหรัญญิก',member:'สมาชิกทั่วไป'};
@@ -395,7 +395,34 @@ if(url.pathname==='/api/branding/logo'&&request.method==='GET'){
  if(!object)return new Response(null,{status:404,headers:{'cache-control':'no-store'}});
  return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'image/png','cache-control':'no-store','x-content-type-options':'nosniff'}});
 }
-if(url.pathname==='/api/login'&&request.method==='POST'){const contentType=request.headers.get('content-type')||'';const isJson=contentType.includes('application/json');const v=isJson?await request.json():Object.fromEntries(await request.formData());if(!v.username||!v.password)return isJson?json({message:'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน'},400):new Response('กรุณากรอกชื่อผู้ใช้และรหัสผ่าน',{status:400,headers:{'content-type':'text/plain; charset=utf-8'}});const u=await env.DB.prepare('SELECT * FROM users WHERE username=? AND active=1').bind(String(v.username).trim()).first();if(!u)return json({message:'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'},401);const [salt,expected]=u.password_hash.split('$');const actual=await passwordHash(v.password,salt);if(actual!==expected)return json({message:'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'},401);const token=crypto.randomUUID()+crypto.randomUUID();const remember=(v.remember==='1'||v.remember===true);const days=remember?7:1;await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await digest(token),u.id,Math.floor(Date.now()/1000)+days*86400).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'login','session',null).run();const cookie=COOKIE+'='+token+'; HttpOnly; Secure; SameSite=Lax; Path=/' +(remember?'; Max-Age=604800':'');if(!isJson)return new Response(null,{status:303,headers:{'Location':'/','Set-Cookie':cookie,'Cache-Control':'no-store'}});return new Response(JSON.stringify({ok:true}),{headers:{'content-type':'application/json','set-cookie':cookie,'cache-control':'no-store'}})}
+if(url.pathname==='/api/login'&&request.method==='POST'){
+ const contentType=request.headers.get('content-type')||'',isJson=contentType.includes('application/json');
+ const v=isJson?await request.json():Object.fromEntries(await request.formData());
+ const username=String(v.username||'').trim(),password=String(v.password||'');
+ if(!username||!password)return json({message:'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน'},400);
+ const user=await env.DB.prepare('SELECT * FROM users WHERE username=? AND active=1').bind(username).first();
+ if(!user)return json({message:'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'},401);
+ const [salt,expected]=String(user.password_hash||'').split('$');
+ if(!salt||!expected)return json({message:'ข้อมูลบัญชีไม่สมบูรณ์ กรุณาติดต่อผู้ดูแลระบบ'},500);
+ const actual=await passwordHash(password,salt);
+ if(actual!==expected)return json({message:'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'},401);
+ const token=crypto.randomUUID()+crypto.randomUUID();
+ const remember=(v.remember==='1'||v.remember===true);
+ const maxAge=remember?604800:86400;
+ const expires=Math.floor(Date.now()/1000)+maxAge;
+ await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),user.id,'login','session',null).run();
+ const headers=new Headers();
+ headers.set('Cache-Control','no-store');
+ headers.set('X-Content-Type-Options','nosniff');
+ headers.append('Set-Cookie',COOKIE+'='+token+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Lax');
+ if(isJson){
+  headers.set('Content-Type','application/json; charset=utf-8');
+  return new Response(JSON.stringify({ok:true,redirect:'/?login=success'}),{status:200,headers});
+ }
+ headers.set('Location','/?login=success');
+ return new Response(null,{status:303,headers});
+}
 if(url.pathname==='/api/logout'&&request.method==='POST'){const u=await userFor(request,env);const c=request.headers.get('Cookie')||'';const t=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(t)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(t)).run();return new Response('{}',{headers:{'content-type':'application/json','set-cookie':COOKIE+'=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'}})}
 const u=await userFor(request,env);if(!u)return json({message:'กรุณาเข้าสู่ระบบใหม่อีกครั้ง'},401);
 if(url.pathname==='/api/me')return json({user:{username:u.username,display_name:u.display_name,student_id:u.student_id||null,role:u.role,role_label:roleLabels[u.role]||u.role}});
