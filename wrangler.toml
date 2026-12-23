@@ -10,3 +10,6 @@ database_id = "cb0d83c3-5567-430e-a3fa-db3bc15ecace"
 [[r2_buckets]]
 binding = "FILES"
 bucket_name = "ssfinance-files"
+
+[triggers]
+crons = ["0 0 * * *"]
