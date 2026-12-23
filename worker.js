@@ -599,17 +599,22 @@ function freshYearDataFrom(source,targetYear){
  return {format_version:1,year:Number(targetYear),created_at:new Date().toISOString(),tables,year_settings:{contribution_amount:'0',contribution_due_day:'1',contribution_due_time:'23:59',late_fee_per_day:'5'},users_snapshot:source.users_snapshot||[]};
 }
 async function replaceLiveYearData(env,data,jobId){
- const deletes=YEAR_DELETE_ORDER.map(name=>env.DB.prepare('DELETE FROM '+name));
- await env.DB.batch(deletes);
- let inserted=0,total=YEAR_INSERT_ORDER.reduce((n,t)=>n+(data.tables?.[t]||[]).length,0);
+ await env.DB.batch(YEAR_DELETE_ORDER.map(name=>env.DB.prepare('DELETE FROM '+name)));
+ let inserted=0,total=YEAR_INSERT_ORDER.reduce((n,t)=>n+(data.tables?.[t]||[]).length,0),batch=[];
+ const flush=async table=>{
+  if(!batch.length)return;
+  const count=batch.length;await env.DB.batch(batch);batch=[];inserted+=count;
+  if(jobId)await updateYearJob(env,jobId,{progress:Math.min(88,40+Math.floor(inserted/Math.max(total,1)*48)),phase:'restoring',message:'กำลังกู้คืนข้อมูล '+table+' ('+inserted+'/'+total+')'});
+ };
  for(const table of YEAR_INSERT_ORDER){
   for(const row of (data.tables?.[table]||[])){
    const columns=Object.keys(row);if(!columns.length)continue;
    if(columns.some(k=>!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k)))throw new Error('ข้อมูล Archive มีชื่อคอลัมน์ไม่ถูกต้อง');
    const sql='INSERT INTO '+table+' ('+columns.join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')';
-   await env.DB.prepare(sql).bind(...columns.map(k=>row[k]===undefined?null:row[k])).run();inserted++;
-   if(jobId&&inserted%25===0)await updateYearJob(env,jobId,{progress:Math.min(88,40+Math.floor(inserted/Math.max(total,1)*48)),phase:'restoring',message:'กำลังกู้คืนข้อมูล '+table+' ('+inserted+'/'+total+')'});
+   batch.push(env.DB.prepare(sql).bind(...columns.map(k=>row[k]===undefined?null:row[k])));
+   if(batch.length>=40)await flush(table);
   }
+  await flush(table);
  }
  for(const key of YEAR_SETTING_KEYS)if(data.year_settings&&Object.prototype.hasOwnProperty.call(data.year_settings,key))await putYearSetting(env,key,data.year_settings[key]);
  return {inserted,total};
