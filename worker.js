@@ -580,6 +580,106 @@ if(url.pathname==='/api/login'&&request.method==='POST'){
 }
 if(url.pathname==='/api/logout'&&request.method==='POST'){const u=await userFor(request,env);const c=request.headers.get('Cookie')||'';const t=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(t)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(t)).run();return new Response('{}',{headers:{'content-type':'application/json','set-cookie':COOKIE+'=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'}})}
 const u=await userFor(request,env);if(!u)return json({message:'กรุณาเข้าสู่ระบบใหม่อีกครั้ง'},401);
+
+const lockValue=await yearSetting(env,'year_switch_lock',''),noticeRaw=await yearSetting(env,'year_notice','');let yearNotice=null;try{yearNotice=noticeRaw?JSON.parse(noticeRaw):null}catch{}
+const yearPublicPaths=['/api/me','/api/financial-years/state','/api/financial-years/update','/api/announcements'],isJobPath=url.pathname.startsWith('/api/financial-years/jobs/');
+if(lockValue&&u.role!=='super_admin'&&!yearPublicPaths.includes(url.pathname)&&!isJobPath)return json({message:'ระบบกำลังดำเนินการเปลี่ยนปีการเงิน กรุณารอสักครู่แล้วลองใหม่',code:'YEAR_SWITCH_IN_PROGRESS'},423);
+if(yearNotice&&u.role!=='super_admin'&&!yearPublicPaths.includes(url.pathname)&&!isJobPath){const ack=await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first();if(ack?.notice_version!==yearNotice.version)return json({message:'กรุณาอัปเดตระบบเพื่อเริ่มใช้งานปีการเงิน '+yearNotice.to_year,code:'YEAR_UPDATE_REQUIRED',year:yearNotice.to_year},423)}
+if(url.pathname==='/api/financial-years/state'&&request.method==='GET'){
+ const current=Number(await yearSetting(env,'current_financial_year','2569')),ack=yearNotice?await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first():null;
+ const years=u.role==='super_admin'?await env.DB.prepare('SELECT y.year,y.status,y.created_at,y.published_at,CASE WHEN a.year IS NULL THEN 0 ELSE 1 END has_archive,a.archived_at,a.row_counts FROM financial_years y LEFT JOIN financial_year_archives a ON a.year=y.year ORDER BY y.year DESC').all():null;
+ const activeJob=u.role==='super_admin'?await env.DB.prepare("SELECT id,target_year,status,phase,progress,message,created_at,updated_at,error FROM financial_year_jobs WHERE status IN ('queued','running') ORDER BY created_at DESC LIMIT 1").first():null;
+ return json({current_year:current,notice:yearNotice,needs_update:!!(yearNotice&&u.role!=='super_admin'&&ack?.notice_version!==yearNotice.version),lock_active:!!lockValue,years:years?.results||[],active_job:activeJob||null});
+}
+if(url.pathname==='/api/financial-years'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์เพิ่มปีการเงิน'},403);
+ const v=await request.json(),year=Number(v.year),current=Number(await yearSetting(env,'current_financial_year','2569'));
+ if(!Number.isInteger(year)||year<2400||year>2700)return json({message:'กรุณาระบุปี พ.ศ. ระหว่าง 2400 ถึง 2700'},400);
+ if(year===current)return json({message:'ปีนี้เป็นปีการเงินที่ใช้งานอยู่แล้ว'},409);
+ const result=await env.DB.prepare("INSERT OR IGNORE INTO financial_years(year,status,created_by) VALUES(?,'available',?)").bind(year,u.id).run();
+ if(!(result.meta?.changes||0))return json({message:'มีปีการเงินนี้ในระบบแล้ว'},409);
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','financial_year',String(year),JSON.stringify({year})).run();return json({ok:true,year});
+}
+if(url.pathname==='/api/financial-years/publish'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่เผยแพร่ปีการเงินได้'},403);
+ const v=await request.json(),target=Number(v.target_year),source=Number(await yearSetting(env,'current_financial_year','2569'));
+ if(!Number.isInteger(target)||target<2400||target>2700)return json({message:'ปีการเงินที่เลือกไม่ถูกต้อง'},400);
+ if(target===source)return json({message:'ปีที่เลือกเป็นปีการเงินปัจจุบันอยู่แล้ว'},409);
+ if(!await env.DB.prepare('SELECT year FROM financial_years WHERE year=?').bind(target).first())return json({message:'กรุณาเพิ่มปีการเงินนี้ก่อนเผยแพร่'},404);
+ const jobId=crypto.randomUUID(),lock=await env.DB.prepare("UPDATE settings SET value=? WHERE key='year_switch_lock' AND value=''").bind(jobId).run();
+ if(!(lock.meta?.changes||0))return json({message:'มีการเปลี่ยนปีการเงินกำลังดำเนินการอยู่'},409);
+ await env.DB.prepare("INSERT INTO financial_year_jobs(id,source_year,target_year,job_type,status,phase,progress,message,actor_id) VALUES(?,?,?,'publish','queued','queued',0,'กำลังเตรียมการเผยแพร่',?)").bind(jobId,source,target,u.id).run();
+ ctx.waitUntil(runYearSwitch(env,jobId,u.id,target));return json({ok:true,job_id:jobId,source_year:source,target_year:target});
+}
+const yearJobMatch=url.pathname.match(/^\/api\/financial-years\/jobs\/([a-f0-9-]+)$/i);
+if(yearJobMatch&&request.method==='GET'){if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ตรวจสอบงานปีการเงิน'},403);const job=await env.DB.prepare('SELECT id,source_year,target_year,job_type,status,phase,progress,message,created_at,updated_at,error FROM financial_year_jobs WHERE id=?').bind(yearJobMatch[1]).first();return job?json({job}):json({message:'ไม่พบงานที่ร้องขอ'},404)}
+if(url.pathname==='/api/financial-years/update'&&request.method==='POST'){
+ if(!yearNotice)return json({ok:true,already_updated:true,current_year:Number(await yearSetting(env,'current_financial_year','2569'))});
+ const ack=await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first(),current=Number(await yearSetting(env,'current_financial_year','2569'));
+ if(ack?.notice_version===yearNotice.version)return json({ok:true,already_updated:true,current_year:current});
+ if(current!==Number(yearNotice.to_year))return json({message:'ปีการเงินมีการเปลี่ยนแปลงอีกครั้ง กรุณาโหลดประกาศล่าสุด'},409);
+ const archive=await env.DB.prepare('SELECT archive_key FROM financial_year_archives WHERE year=?').bind(current).first();
+ if(archive&&!await env.FILES.head(archive.archive_key))return json({message:'ไม่พบคลังข้อมูลปีการเงินที่เผยแพร่ กรุณาติดต่อผู้ดูแลระบบ'},503);
+ await env.DB.prepare('INSERT INTO user_year_updates(user_id,notice_version,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET notice_version=excluded.notice_version,updated_at=CURRENT_TIMESTAMP').bind(u.id,yearNotice.version).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','financial_year',String(current),JSON.stringify({notice_version:yearNotice.version,from_year:yearNotice.from_year,to_year:current})).run();return json({ok:true,current_year:current,progress:100});
+}
+if(url.pathname==='/api/financial-years/archive-items'&&request.method==='GET'){
+ const year=Number(url.searchParams.get('year')),resource=String(url.searchParams.get('resource')||''),map={projects:'projects',documents:'documents',transactions:'transactions',contributions:'contribution_payments',contribution_periods:'contribution_periods',reimbursements:'reimbursement_requests',bank_accounts:'bank_accounts'},tableName=map[resource];
+ if(!Number.isInteger(year)||!tableName)return json({message:'ปีหรือหมวดข้อมูลไม่ถูกต้อง'},400);
+ if(resource==='transactions'&&!['super_admin','president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูข้อมูลการเงินย้อนหลัง'},403);
+ const archive=await env.DB.prepare('SELECT archive_key,checksum FROM financial_year_archives WHERE year=?').bind(year).first();if(!archive)return json({items:[],message:'ยังไม่มีคลังข้อมูลของปีนี้'},404);
+ const decoded=await decodeYearArchive(env,archive.archive_key);if(!decoded||decoded.checksum!==archive.checksum)return json({message:'ตรวจสอบความถูกต้องของคลังข้อมูลไม่ผ่าน'},500);
+ let rows=decoded.data.tables?.[tableName]||[];
+ if(resource==='projects'&&u.role==='member')rows=rows.filter(x=>x.owner_id===u.id);
+ if(resource==='documents'&&u.role==='member')rows=rows.filter(x=>x.uploaded_by===u.id);
+ if(resource==='contributions'&&u.role==='member')rows=rows.filter(x=>x.user_id===u.id);
+ if(resource==='reimbursements'&&u.role==='member')rows=rows.filter(x=>x.requester_id===u.id);
+ if(['transactions','contribution_periods','bank_accounts'].includes(resource)&&u.role==='member')rows=[];
+ return json({year,resource,items:rows,users:decoded.data.users_snapshot||[]});
+}
+if(url.pathname==='/api/financial-years/import'&&request.method==='POST'){
+ const v=await request.json(),year=Number(v.year),resource=String(v.resource||''),recordId=String(v.record_id||'');
+ if(!Number.isInteger(year)||!recordId||!['projects','documents'].includes(resource))return json({message:'ข้อมูลไม่ถูกต้อง หรือหมวดนี้ยังไม่รองรับการนำเข้า'},400);
+ if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์นำเข้าข้อมูล'},403);
+ const targetYear=Number(await yearSetting(env,'current_financial_year','2569')),existing=await env.DB.prepare('SELECT id FROM financial_year_imports WHERE target_year=? AND resource=? AND source_record_id=?').bind(targetYear,resource,recordId).first();
+ if(existing)return json({message:'ข้อมูลนี้เคยนำเข้าในปีปัจจุบันแล้ว'},409);
+ const archive=await env.DB.prepare('SELECT archive_key,checksum FROM financial_year_archives WHERE year=?').bind(year).first();if(!archive)return json({message:'ไม่พบคลังข้อมูลปีที่เลือก'},404);
+ const decoded=await decodeYearArchive(env,archive.archive_key);if(!decoded||decoded.checksum!==archive.checksum)return json({message:'ตรวจสอบคลังข้อมูลไม่ผ่าน'},500);
+ const source=(decoded.data.tables?.[resource]||[]).find(x=>x.id===recordId);if(!source)return json({message:'ไม่พบรายการในคลังข้อมูล'},404);
+ const newId=crypto.randomUUID();
+ if(resource==='projects')await env.DB.prepare('INSERT INTO projects(id,name,description,budget_amount,owner_id,start_date,end_date,status) VALUES(?,?,?,?,?,?,?,?)').bind(newId,source.name,source.description||'',Number(source.budget_amount||0),source.owner_id||u.id,source.start_date||null,source.end_date||null,'active').run();
+ else await env.DB.prepare('INSERT INTO documents(id,title,category,object_key,content_type,size,uploaded_by,related_type,related_id) VALUES(?,?,?,?,?,?,?,?,?)').bind(newId,source.title,source.category,source.object_key,source.content_type||'application/octet-stream',Number(source.size||0),u.id,null,null).run();
+ await env.DB.prepare('INSERT INTO financial_year_imports(id,source_year,target_year,resource,source_record_id,new_record_id,imported_by) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),year,targetYear,resource,recordId,newId,u.id).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'import','financial_year_'+resource,newId,JSON.stringify({source_year:year,target_year:targetYear,source_record_id:recordId})).run();return json({ok:true,id:newId});
+}
+if(url.pathname==='/api/announcements'&&request.method==='GET'){
+ const rows=await env.DB.prepare("SELECT a.*,CASE WHEN r.user_id IS NULL THEN 0 ELSE 1 END is_read FROM system_announcements a LEFT JOIN announcement_reads r ON r.announcement_id=a.id AND r.user_id=? WHERE a.active=1 ORDER BY a.published_at DESC,a.created_at DESC LIMIT 30").bind(u.id).all();
+ return json({items:(rows.results||[]).map(a=>({...a,image_url:a.image_key?'/api/announcements/file/'+a.id+'?kind=image':null,attachment_url:a.attachment_key?'/api/announcements/file/'+a.id+'?kind=attachment':null}))});
+}
+if(url.pathname==='/api/announcements'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการประกาศได้'},403);
+ const form=await request.formData(),title=String(form.get('title')||'').trim(),body=String(form.get('body')||'').trim(),buttonLabel=String(form.get('button_label')||'').trim(),buttonType=String(form.get('button_type')||'none'),buttonTarget=String(form.get('button_target')||'').trim(),image=form.get('image'),attachment=form.get('attachment');
+ if(!title||!body||title.length>180||body.length>12000)return json({message:'กรุณาระบุหัวข้อและเนื้อหาประกาศให้ถูกต้อง'},400);
+ if(!['none','external','internal'].includes(buttonType)||(buttonType==='external'&&!/^https:\/\/[^\\s]+$/i.test(buttonTarget))||(buttonType==='internal'&&!['dashboard','finance','contributions','reimbursements','projects','documents','reports','members','settings','audit','announcements'].includes(buttonTarget)))return json({message:'รูปแบบปุ่มหรือลิงก์ไม่ถูกต้อง'},400);
+ if(buttonType==='none'&&buttonTarget)return json({message:'ไม่ต้องระบุปลายทางเมื่อไม่ใช้ปุ่ม'},400);
+ const id=crypto.randomUUID();let imageKey=null,imageType=null,attachmentKey=null,attachmentName=null,attachmentType=null;
+ if(image&&typeof image.stream==='function'&&image.size>0){if(image.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(image.type))return json({message:'รูปภาพต้องเป็น JPG, PNG หรือ WebP ไม่เกิน 5 MB'},400);const ext=image.type==='image/jpeg'?'jpg':image.type==='image/png'?'png':'webp';imageKey='announcements/'+id+'/image.'+ext;imageType=image.type;await env.FILES.put(imageKey,image.stream(),{httpMetadata:{contentType:image.type}})}
+ if(attachment&&typeof attachment.stream==='function'&&attachment.size>0){if(attachment.size>10*1024*1024)return json({message:'ไฟล์แนบต้องไม่เกิน 10 MB'},400);const ext=(String(attachment.name||'file').split('.').pop()||'file').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8);attachmentKey='announcements/'+id+'/attachment.'+(ext||'file');attachmentName=String(attachment.name||'ไฟล์แนบ').slice(0,180);attachmentType=attachment.type||'application/octet-stream';await env.FILES.put(attachmentKey,attachment.stream(),{httpMetadata:{contentType:attachmentType}})}
+ await env.DB.prepare('INSERT INTO system_announcements(id,title,body,button_label,button_type,button_target,image_key,image_type,attachment_key,attachment_name,attachment_type,active,created_by,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,CURRENT_TIMESTAMP)').bind(id,title,body,buttonLabel||null,buttonType,buttonTarget||null,imageKey,imageType,attachmentKey,attachmentName,attachmentType,u.id).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','announcement',id,JSON.stringify({title,button_type:buttonType})).run();return json({ok:true,id});
+}
+const announcementFileMatch=url.pathname.match(/^\/api\/announcements\/file\/([a-f0-9-]+)$/i);
+if(announcementFileMatch&&request.method==='GET'){
+ const row=await env.DB.prepare('SELECT * FROM system_announcements WHERE id=? AND (active=1 OR ?=1)').bind(announcementFileMatch[1],u.role==='super_admin'?1:0).first();if(!row)return json({message:'ไม่พบไฟล์ประกาศ'},404);
+ const kind=url.searchParams.get('kind')==='image'?'image':'attachment',key=kind==='image'?row.image_key:row.attachment_key,type=kind==='image'?row.image_type:row.attachment_type;if(!key)return json({message:'ไม่พบไฟล์แนบ'},404);
+ const object=await env.FILES.get(key);if(!object)return json({message:'ไม่พบไฟล์ในคลัง'},404);
+ return new Response(object.body,{headers:{'content-type':type||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff','content-disposition':"inline; filename*=UTF-8''"+encodeURIComponent(kind==='image'?'announcement-image':row.attachment_name||'attachment')}});
+}
+const announcementReadMatch=url.pathname.match(/^\/api\/announcements\/([a-f0-9-]+)\/read$/i);
+if(announcementReadMatch&&request.method==='POST'){await env.DB.prepare('INSERT OR IGNORE INTO announcement_reads(announcement_id,user_id) SELECT id,? FROM system_announcements WHERE id=? AND active=1').bind(u.id,announcementReadMatch[1]).run();return json({ok:true})}
+if(url.pathname==='/api/announcements'&&request.method==='DELETE'){
+ if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์จัดการประกาศ'},403);const v=await request.json();await env.DB.prepare('UPDATE system_announcements SET active=0 WHERE id=?').bind(String(v.id||'')).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'archive','announcement',String(v.id||'')).run();return json({ok:true});
+}
 if(url.pathname==='/api/me')return json({user:{username:u.username,display_name:u.display_name,student_id:u.student_id||null,role:u.role,role_label:roleLabels[u.role]||u.role}});
 if(url.pathname==='/api/accounts'){
  const rows=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose,a.opening_balance+COALESCE(SUM(CASE WHEN t.type IN ('income','contribution','transfer_in') THEN t.amount WHEN t.type IN ('expense','transfer_out') THEN -t.amount ELSE 0 END),0) balance FROM bank_accounts a LEFT JOIN transactions t ON t.account_id=a.id WHERE a.active=1 GROUP BY a.id ORDER BY a.created_at").all();
