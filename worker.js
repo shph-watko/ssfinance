@@ -898,7 +898,10 @@ if(url.pathname==='/api/announcements'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์จัดการประกาศ'},403);const v=await request.json();await env.DB.prepare('UPDATE system_announcements SET active=0 WHERE id=?').bind(String(v.id||'')).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'archive','announcement',String(v.id||'')).run();return json({ok:true});
 }
 if(url.pathname==='/api/me')return json({user:{username:u.username,display_name:u.display_name,student_id:u.student_id||null,role:u.role,role_label:roleLabels[u.role]||u.role}});
-if(url.pathname==='/api/accounts'){
+if(url.pathname==='/api/accounts'&&request.method==='GET'){
+ const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543)));
+ const safeYear=Number.isInteger(activeYear)&&activeYear>=2400&&activeYear<=2700?activeYear:new Date().getFullYear()+543;
+ const end=String(safeYear-543+1)+'-01-01';
  const rows=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose,a.opening_balance+COALESCE(SUM(CASE WHEN t.type IN ('income','contribution','transfer_in') THEN t.amount WHEN t.type IN ('expense','transfer_out') THEN -t.amount ELSE 0 END),0) balance FROM bank_accounts a LEFT JOIN transactions t ON t.account_id=a.id AND t.transaction_date<? WHERE a.active=1 GROUP BY a.id ORDER BY a.created_at").bind(end).all();
  return json({items:rows.results||[]});
 }
