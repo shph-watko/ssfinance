@@ -636,7 +636,7 @@ async function replaceLiveYearData(env,data,jobId){
  return {inserted,total};
 }
 async function runYearSwitch(env,jobId,actorId,targetYear){
- const sourceYear=Number(await yearSetting(env,'current_financial_year','2569'));let sourceSnapshot=null,archiveSaved=false;
+ const sourceYear=Number(await yearSetting(env,'current_financial_year','2569')),previousNotice=await yearSetting(env,'year_notice','');let sourceSnapshot=null,archiveSaved=false;
  try{
   await updateYearJob(env,jobId,{status:'running',phase:'snapshot',progress:5,message:'กำลังสำรองข้อมูลปีการเงิน '+sourceYear});
   await new Promise(resolve=>setTimeout(resolve,500));
@@ -661,7 +661,7 @@ async function runYearSwitch(env,jobId,actorId,targetYear){
   await updateYearJob(env,jobId,{status:'completed',phase:'complete',progress:100,message:'เผยแพร่ปีการเงิน พ.ศ. '+targetYear+' เรียบร้อยแล้ว',error:null});
  }catch(error){
   console.error('Financial year switch failed',jobId,error);
-  try{if(sourceSnapshot&&archiveSaved)await replaceLiveYearData(env,sourceSnapshot,null);await putYearSetting(env,'current_financial_year',String(sourceYear));await putYearSetting(env,'year_switch_lock','');await env.DB.prepare("UPDATE financial_years SET status='active' WHERE year=?").bind(sourceYear).run();await env.DB.prepare("UPDATE financial_years SET status=CASE WHEN EXISTS(SELECT 1 FROM financial_year_archives WHERE year=?) THEN 'archived' ELSE 'available' END WHERE year=?").bind(targetYear,targetYear).run()}
+  try{await putYearSetting(env,'year_switch_lock',jobId);if(sourceSnapshot&&archiveSaved)await replaceLiveYearData(env,sourceSnapshot,null);await putYearSetting(env,'current_financial_year',String(sourceYear));await putYearSetting(env,'year_notice',previousNotice);await putYearSetting(env,'year_switch_lock','');await env.DB.prepare("UPDATE financial_years SET status='active' WHERE year=?").bind(sourceYear).run();await env.DB.prepare("UPDATE financial_years SET status=CASE WHEN EXISTS(SELECT 1 FROM financial_year_archives WHERE year=?) THEN 'archived' ELSE 'available' END WHERE year=?").bind(targetYear,targetYear).run()}
   catch(rollbackError){console.error('Financial year rollback failed; maintenance lock retained',rollbackError)}
   await updateYearJob(env,jobId,{status:'failed',phase:'failed',progress:0,message:'ไม่สามารถเปลี่ยนปีการเงินได้ ระบบได้พยายามคืนข้อมูลปีเดิม',error:String(error?.message||error)});
  }
