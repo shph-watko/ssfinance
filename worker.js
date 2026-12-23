@@ -623,6 +623,7 @@ async function runYearSwitch(env,jobId,actorId,targetYear){
  const sourceYear=Number(await yearSetting(env,'current_financial_year','2569'));let sourceSnapshot=null,archiveSaved=false;
  try{
   await updateYearJob(env,jobId,{status:'running',phase:'snapshot',progress:5,message:'กำลังสำรองข้อมูลปีการเงิน '+sourceYear});
+  await new Promise(resolve=>setTimeout(resolve,500));
   sourceSnapshot=await captureYearData(env,sourceYear);
   const saved=await writeYearArchive(env,sourceYear,sourceSnapshot,actorId);archiveSaved=true;
   await updateYearJob(env,jobId,{progress:25,phase:'archive_saved',message:'สำรองข้อมูลปี '+sourceYear+' ครบถ้วนแล้ว'});
@@ -718,7 +719,7 @@ const u=await userFor(request,env);if(!u)return json({message:'กรุณา�
 
 const lockValue=await yearSetting(env,'year_switch_lock',''),noticeRaw=await yearSetting(env,'year_notice','');let yearNotice=null;try{yearNotice=noticeRaw?JSON.parse(noticeRaw):null}catch{}
 const yearPublicPaths=['/api/me','/api/financial-years/state','/api/financial-years/update','/api/announcements'],isJobPath=url.pathname.startsWith('/api/financial-years/jobs/');
-if(lockValue&&u.role!=='super_admin'&&!yearPublicPaths.includes(url.pathname)&&!isJobPath)return json({message:'ระบบกำลังดำเนินการเปลี่ยนปีการเงิน กรุณารอสักครู่แล้วลองใหม่',code:'YEAR_SWITCH_IN_PROGRESS'},423);
+if(lockValue&&!['/api/me','/api/financial-years/state'].includes(url.pathname)&&!isJobPath)return json({message:'ระบบกำลังดำเนินการเปลี่ยนปีการเงิน กรุณารอสักครู่แล้วลองใหม่',code:'YEAR_SWITCH_IN_PROGRESS'},423);
 if(yearNotice&&u.role!=='super_admin'&&!yearPublicPaths.includes(url.pathname)&&!isJobPath){const ack=await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first();if(ack?.notice_version!==yearNotice.version)return json({message:'กรุณาอัปเดตระบบเพื่อเริ่มใช้งานปีการเงิน '+yearNotice.to_year,code:'YEAR_UPDATE_REQUIRED',year:yearNotice.to_year},423)}
 if(url.pathname==='/api/financial-years/state'&&request.method==='GET'){
  const current=Number(await yearSetting(env,'current_financial_year','2569')),ack=yearNotice?await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first():null;
