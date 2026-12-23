@@ -1038,7 +1038,7 @@ if(url.pathname==='/api/reports/detail'&&request.method==='GET'){
  if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ส่งออกรายงาน'},403);
  const year=Number(url.searchParams.get('year')||new Date().getFullYear());
  if(!Number.isInteger(year)||year<2000||year>2100)return json({message:'ปีรายงานไม่ถูกต้อง'},400);
- const start=String(year)+'-01-01',end=String(year+1)+'-01-01';
+ const month=Number(url.searchParams.get('month')||0);if(!Number.isInteger(month)||month<0||month>12)return json({message:'เดือนรายงานไม่ถูกต้อง'},400);const start=month?String(year)+'-'+String(month).padStart(2,'0')+'-01':String(year)+'-01-01',end=month?new Date(Date.UTC(year,month,1)).toISOString().slice(0,10):String(year+1)+'-01-01';
  const [transactions,contributions,reimbursements,accounts]=await Promise.all([
   env.DB.prepare("SELECT t.id,t.transaction_date,t.type,t.category,t.description,t.amount,t.created_at,a.bank_name,a.account_name,u.display_name created_by_name FROM transactions t JOIN bank_accounts a ON a.id=t.account_id LEFT JOIN users u ON u.id=t.created_by WHERE t.transaction_date>=? AND t.transaction_date<? ORDER BY t.transaction_date,t.created_at,t.id LIMIT 5000").bind(start,end).all(),
   env.DB.prepare("SELECT cp.id,cp.amount,cp.status,cp.submitted_at,cp.reviewed_at,cp.review_note,p.title period_title,p.week_start,p.due_at,m.display_name member_name,m.student_id,rv.display_name reviewer_name FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users m ON m.id=cp.user_id LEFT JOIN users rv ON rv.id=cp.reviewed_by WHERE cp.submitted_at>=? AND cp.submitted_at<? ORDER BY cp.submitted_at,cp.id LIMIT 5000").bind(start,end).all(),
@@ -1052,7 +1052,7 @@ if(url.pathname==='/api/reports/detail'&&request.method==='GET'){
 }
 if(url.pathname==='/api/reports'&&request.method==='GET'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูรายงาน'},403);
  const year=Number(url.searchParams.get('year')||new Date().getFullYear());if(!Number.isInteger(year)||year<2000||year>2100)return json({message:'ปีรายงานไม่ถูกต้อง'},400);
- const start=String(year)+'-01-01',end=String(year+1)+'-01-01';
+ const month=Number(url.searchParams.get('month')||0);if(!Number.isInteger(month)||month<0||month>12)return json({message:'เดือนรายงานไม่ถูกต้อง'},400);const start=month?String(year)+'-'+String(month).padStart(2,'0')+'-01':String(year)+'-01-01',end=month?new Date(Date.UTC(year,month,1)).toISOString().slice(0,10):String(year+1)+'-01-01';
  const opening=await env.DB.prepare("SELECT COALESCE((SELECT SUM(opening_balance) FROM bank_accounts WHERE active=1),0)+COALESCE((SELECT SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END) FROM transactions WHERE transaction_date<?),0) value").bind(start).first();
  const grouped=await env.DB.prepare("SELECT substr(transaction_date,6,2) month,COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE 0 END),0) income,COALESCE(SUM(CASE WHEN type='expense' THEN amount ELSE 0 END),0) expense,COALESCE(SUM(CASE WHEN type='contribution' THEN amount ELSE 0 END),0) contributions FROM transactions WHERE transaction_date>=? AND transaction_date<? GROUP BY substr(transaction_date,6,2)").bind(start,end).all();
  const byMonth=new Map((grouped.results||[]).map(x=>[Number(x.month),x]));let balance=opening.value||0;const items=[];
@@ -1061,7 +1061,7 @@ if(url.pathname==='/api/reports'&&request.method==='GET'){if(!['super_admin','tr
 }
 if(url.pathname==='/api/reports.csv'&&request.method==='GET'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ส่งออกรายงาน'},403);
  const year=Number(url.searchParams.get('year')||new Date().getFullYear());if(!Number.isInteger(year)||year<2000||year>2100)return json({message:'ปีรายงานไม่ถูกต้อง'},400);
- const start=String(year)+'-01-01',end=String(year+1)+'-01-01';
+ const month=Number(url.searchParams.get('month')||0);if(!Number.isInteger(month)||month<0||month>12)return json({message:'เดือนรายงานไม่ถูกต้อง'},400);const start=month?String(year)+'-'+String(month).padStart(2,'0')+'-01':String(year)+'-01-01',end=month?new Date(Date.UTC(year,month,1)).toISOString().slice(0,10):String(year+1)+'-01-01';
  const opening=await env.DB.prepare("SELECT COALESCE((SELECT SUM(opening_balance) FROM bank_accounts WHERE active=1),0)+COALESCE((SELECT SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END) FROM transactions WHERE transaction_date<?),0) value").bind(start).first();
  const grouped=await env.DB.prepare("SELECT substr(transaction_date,6,2) month,COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE 0 END),0) income,COALESCE(SUM(CASE WHEN type='expense' THEN amount ELSE 0 END),0) expense,COALESCE(SUM(CASE WHEN type='contribution' THEN amount ELSE 0 END),0) contributions FROM transactions WHERE transaction_date>=? AND transaction_date<? GROUP BY substr(transaction_date,6,2)").bind(start,end).all();
  const byMonth=new Map((grouped.results||[]).map(x=>[Number(x.month),x]));let balance=opening.value||0;const lines=['เดือน,ยอดต้นเดือน,รายรับ,รายจ่าย,เงินสมทบ,ยอดปลายเดือน'];
