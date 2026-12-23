@@ -67,7 +67,7 @@ const html = `<!doctype html>
  #pageContent .status-grid{grid-template-columns:minmax(0,1fr)}
  #pageContent>div:first-child h2{font-size:22px}
 }
-</style></head><body><div id="app"><section class="login"><div class="brand"><div class="brandmark" data-logo-scope="login"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo" alt="โลโก้สาขา"></div><h1>ระบบสาขาสังคม</h1><p>ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา</p><div class="features"><div class="feature"><i class="fa-solid fa-coins"></i>จัดการการเงิน<br>ในสาขา</div><div class="feature"><i class="fa-regular fa-file-lines"></i>ติดตามรายการ<br>และรายงาน</div><div class="feature"><i class="fa-solid fa-shield-halved"></i>ปลอดภัย<br>ตรวจสอบได้</div></div></div><form method="post" action="/api/login" class="login-card" id="login"><h2><i class="fa-solid fa-user-lock"></i> เข้าสู่ระบบ</h2><p class="sub">กรุณากรอกชื่อผู้ใช้และรหัสผ่านเพื่อเข้าสู่ระบบ</p><p id="loginError" role="alert" aria-live="polite" style="display:none;color:#b42318;text-align:center;margin:0 0 12px;font-weight:600"></p><label class="field"><i class="fa-regular fa-user"></i><input name="username" placeholder="ชื่อผู้ใช้" autocomplete="username" required></label><label class="field"><i class="fa-solid fa-lock"></i><input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required></label><label class="remember"><input type="checkbox" id="remember" name="remember" value="1"> จดจำการเข้าสู่ระบบ</label><button class="primary" type="submit"><i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ</button></form></section></div>
+</style></head><body><div id="app"><section class="login"><div class="brand"><div class="brandmark" data-logo-scope="login"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo" alt="โลโก้สาขา"></div><h1>ระบบสาขาสังคม</h1><p>ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา</p><div class="features"><div class="feature"><i class="fa-solid fa-coins"></i>จัดการการเงิน<br>ในสาขา</div><div class="feature"><i class="fa-regular fa-file-lines"></i>ติดตามรายการ<br>และรายงาน</div><div class="feature"><i class="fa-solid fa-shield-halved"></i>ปลอดภัย<br>ตรวจสอบได้</div></div></div><form method="post" action="/api/login" class="login-card" id="login" data-inline-login="1" onsubmit="window.__ssLoginSubmit(event); return false;"><h2><i class="fa-solid fa-user-lock"></i> เข้าสู่ระบบ</h2><p class="sub">กรุณากรอกชื่อผู้ใช้และรหัสผ่านเพื่อเข้าสู่ระบบ</p><p id="loginError" role="alert" aria-live="polite" style="display:none;color:#b42318;text-align:center;margin:0 0 12px;font-weight:600"></p><label class="field"><i class="fa-regular fa-user"></i><input name="username" placeholder="ชื่อผู้ใช้" autocomplete="username" required></label><label class="field"><i class="fa-solid fa-lock"></i><input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required></label><label class="remember"><input type="checkbox" id="remember" name="remember" value="1"> จดจำการเข้าสู่ระบบ</label><button class="primary" type="submit"><i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ</button></form></section></div>
 <script>
 const app=document.getElementById('app');const loginMarkup=document.querySelector('.login').outerHTML;let chart,headerClockTimer;
 function updateHeaderClock(){
@@ -85,7 +85,7 @@ function initLogoImages(root=document){fetch('/api/branding/config').then(r=>r.o
 initLogoImages(app);
 function nextDueAt(day,clock){const now=new Date(),parts=String(clock||'23:59').split(':').map(Number),target=new Date(now.getFullYear(),now.getMonth(),now.getDate());let shift=(Number(day??3)-target.getDay()+7)%7;target.setDate(target.getDate()+shift);target.setHours(parts[0]||0,parts[1]||0,0,0);if(target<=now)target.setDate(target.getDate()+7);return target.getFullYear()+'-'+String(target.getMonth()+1).padStart(2,'0')+'-'+String(target.getDate()).padStart(2,'0')+'T'+String(target.getHours()).padStart(2,'0')+':'+String(target.getMinutes()).padStart(2,'0')}
 function bindLoginForm(f){
- if(!f||f.dataset.loginBound==='1')return;
+ if(!f||f.dataset.loginBound==='1'||f.hasAttribute('data-inline-login'))return;
  f.dataset.loginBound='1';
  const remember=f.elements.namedItem('remember');
  let rememberConfirmed=false;
@@ -382,7 +382,37 @@ async function showDashboardLoadError(error){
  try{await dashboard()}
  catch(err){await showDashboardLoadError(err)}
 })();
-</script></body></html>`;
+</script><script>
+window.__ssLoginSubmit = async function(event){
+ if(event){event.preventDefault();event.stopImmediatePropagation();}
+ const form=document.getElementById('login');
+ if(!form)return false;
+ const button=form.querySelector('button[type="submit"]'),username=String(form.elements.namedItem('username')?.value||'').trim(),password=String(form.elements.namedItem('password')?.value||''),remember=!!form.elements.namedItem('remember')?.checked;
+ const error=document.getElementById('loginError');
+ if(error){error.style.display='none';error.textContent='';}
+ if(!username||!password){if(error){error.textContent='กรุณากรอกชื่อผู้ใช้และรหัสผ่าน';error.style.display='block';}return false;}
+ if(button){button.disabled=true;button.textContent='กำลังตรวจสอบข้อมูล...';}
+ try{
+  const response=await fetch('/api/login',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({username,password,remember})});
+  let result={};try{result=await response.json()}catch(_){}
+  if(!response.ok)throw new Error(result.message||'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+  const meResponse=await fetch('/api/me',{method:'GET',credentials:'include',cache:'no-store',headers:{'Accept':'application/json'}});
+  if(!meResponse.ok)throw new Error('เซิร์ฟเวอร์รับรหัสผ่านแล้ว แต่เบราว์เซอร์ไม่ได้ส่ง Session กลับมา กรุณาอนุญาตคุกกี้ของเว็บไซต์นี้');
+  const me=await meResponse.json();
+  if(!me.user)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้หลังเข้าสู่ระบบ');
+  if(typeof window.dashboard!=='function')throw new Error('สคริปต์หน้า Dashboard ยังไม่พร้อมใช้งาน กรุณารีเฟรชหน้าเว็บหนึ่งครั้ง');
+  await window.dashboard();
+ }catch(err){
+  const message=String(err&&err.message||'เกิดข้อผิดพลาด ไม่สามารถเข้าสู่ระบบได้');
+  if(error){error.textContent=message;error.style.display='block';}
+  else window.alert(message);
+  if(button){button.disabled=false;button.innerHTML='<i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ';}
+ }finally{
+  if(button&&button.isConnected&&button.disabled){button.disabled=false;button.innerHTML='<i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ';}
+ }
+ return false;
+};
+</script></body></html>
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const roleLabels={super_admin:'ผู้ดูแลระบบสูงสุด',president:'ประธานสาขา',vice_president:'รองประธานสาขา',treasurer:'เหรัญญิก',member:'สมาชิกทั่วไป'};
 async function digest(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
