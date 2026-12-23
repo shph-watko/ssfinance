@@ -418,6 +418,104 @@ const roleLabels={super_admin:'ผู้ดูแลระบบสูงสุ�
 async function digest(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function passwordHash(password,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},key,256);return [...new Uint8Array(bits)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function userFor(request,env){const c=request.headers.get('Cookie')||'';const token=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!token)return null;const h=await digest(token);const row=await env.DB.prepare('SELECT u.id,u.username,u.display_name,u.student_id,u.role,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.active=1').bind(h).first();if(!row||row.expires_at<Math.floor(Date.now()/1000)){if(row)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(h).run();return null}return row}
+
+const YEAR_DATA_TABLES=['bank_accounts','projects','contribution_periods','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs'];
+const YEAR_DELETE_ORDER=['contribution_payments','reimbursement_approvals','reimbursement_requests','transactions','documents','contribution_periods','projects','notifications','audit_logs','bank_accounts'];
+const YEAR_INSERT_ORDER=['bank_accounts','projects','contribution_periods','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs'];
+const YEAR_SETTING_KEYS=['contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day'];
+async function yearSetting(env,key,fallback=''){const row=await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();return row?.value??fallback}
+async function putYearSetting(env,key,value){await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,String(value)).run()}
+async function updateYearJob(env,id,patch){const fields=Object.keys(patch),sql='UPDATE financial_year_jobs SET '+fields.map(k=>k+'=?').join(',')+',updated_at=CURRENT_TIMESTAMP WHERE id=?';await env.DB.prepare(sql).bind(...fields.map(k=>patch[k]),id).run()}
+async function captureYearData(env,year){
+ const tables={};
+ for(const name of YEAR_DATA_TABLES){const result=await env.DB.prepare('SELECT * FROM '+name).all();tables[name]=result.results||[]}
+ const settingRows=await env.DB.prepare('SELECT key,value FROM settings WHERE key IN ('+YEAR_SETTING_KEYS.map(()=>'?').join(',')+')').bind(...YEAR_SETTING_KEYS).all();
+ const users=await env.DB.prepare('SELECT id,username,display_name,student_id,role,active,created_at FROM users ORDER BY username').all();
+ return {format_version:1,year:Number(year),created_at:new Date().toISOString(),tables,year_settings:Object.fromEntries((settingRows.results||[]).map(x=>[x.key,x.value])),users_snapshot:users.results||[]};
+}
+async function encodeYearArchive(data){
+ const raw=new TextEncoder().encode(JSON.stringify(data));
+ const digest=await crypto.subtle.digest('SHA-256',raw);
+ const checksum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
+ const stream=new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'));
+ const compressed=await new Response(stream).arrayBuffer();
+ return {rawBytes:raw.byteLength,bytes:compressed,checksum};
+}
+async function decodeYearArchive(env,key){
+ const object=await env.FILES.get(key);if(!object)return null;
+ const compressed=await object.arrayBuffer();
+ const raw=await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+ const bytes=new Uint8Array(raw),digest=await crypto.subtle.digest('SHA-256',bytes),checksum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
+ const data=JSON.parse(new TextDecoder().decode(bytes));
+ return {data,checksum,size:compressed.byteLength};
+}
+async function writeYearArchive(env,year,data,actorId){
+ const encoded=await encodeYearArchive(data),key='financial-years/'+String(year)+'/archive-v1.json.gz';
+ await env.FILES.put(key,encoded.bytes,{httpMetadata:{contentType:'application/gzip',cacheControl:'private, no-store',contentDisposition:'attachment; filename="ssfinance-year-'+year+'.json.gz"'}});
+ const rowCounts=Object.fromEntries(YEAR_DATA_TABLES.map(t=>[t,(data.tables?.[t]||[]).length]));
+ await env.DB.prepare('INSERT INTO financial_year_archives(year,archive_key,checksum,row_counts,archived_by,archived_at,format_version) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP,1) ON CONFLICT(year) DO UPDATE SET archive_key=excluded.archive_key,checksum=excluded.checksum,row_counts=excluded.row_counts,archived_by=excluded.archived_by,archived_at=CURRENT_TIMESTAMP,format_version=1').bind(Number(year),key,encoded.checksum,JSON.stringify(rowCounts),actorId||null).run();
+ return {key,checksum:encoded.checksum,rowCounts,rawBytes:encoded.rawBytes,compressedBytes:encoded.bytes.byteLength};
+}
+function freshYearDataFrom(source,targetYear){
+ const tables={};for(const name of YEAR_DATA_TABLES)tables[name]=[];
+ const accounts=(source.tables?.bank_accounts||[]).map(a=>{
+  let balance=Number(a.opening_balance||0);
+  for(const tx of source.tables?.transactions||[])if(tx.account_id===a.id){
+   if(['income','contribution','transfer_in'].includes(tx.type))balance+=Number(tx.amount||0);
+   else if(['expense','transfer_out'].includes(tx.type))balance-=Number(tx.amount||0);
+  }
+  return {...a,opening_balance:balance};
+ });
+ tables.bank_accounts=accounts;
+ return {format_version:1,year:Number(targetYear),created_at:new Date().toISOString(),tables,year_settings:{contribution_amount:'0',contribution_due_day:'1',contribution_due_time:'23:59',late_fee_per_day:'5'},users_snapshot:source.users_snapshot||[]};
+}
+async function replaceLiveYearData(env,data,jobId){
+ const deletes=YEAR_DELETE_ORDER.map(name=>env.DB.prepare('DELETE FROM '+name));
+ await env.DB.batch(deletes);
+ let inserted=0,total=YEAR_INSERT_ORDER.reduce((n,t)=>n+(data.tables?.[t]||[]).length,0);
+ for(const table of YEAR_INSERT_ORDER){
+  for(const row of (data.tables?.[table]||[])){
+   const columns=Object.keys(row);if(!columns.length)continue;
+   if(columns.some(k=>!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k)))throw new Error('ข้อมูล Archive มีชื่อคอลัมน์ไม่ถูกต้อง');
+   const sql='INSERT INTO '+table+' ('+columns.join(',')+') VALUES ('+columns.map(()=>'?').join(',')+')';
+   await env.DB.prepare(sql).bind(...columns.map(k=>row[k]===undefined?null:row[k])).run();inserted++;
+   if(jobId&&inserted%25===0)await updateYearJob(env,jobId,{progress:Math.min(88,40+Math.floor(inserted/Math.max(total,1)*48)),phase:'restoring',message:'กำลังกู้คืนข้อมูล '+table+' ('+inserted+'/'+total+')'});
+  }
+ }
+ for(const key of YEAR_SETTING_KEYS)if(data.year_settings&&Object.prototype.hasOwnProperty.call(data.year_settings,key))await putYearSetting(env,key,data.year_settings[key]);
+ return {inserted,total};
+}
+async function runYearSwitch(env,jobId,actorId,targetYear){
+ const sourceYear=Number(await yearSetting(env,'current_financial_year','2569'));let sourceSnapshot=null,archiveSaved=false;
+ try{
+  await updateYearJob(env,jobId,{status:'running',phase:'snapshot',progress:5,message:'กำลังสำรองข้อมูลปีการเงิน '+sourceYear});
+  sourceSnapshot=await captureYearData(env,sourceYear);
+  const saved=await writeYearArchive(env,sourceYear,sourceSnapshot,actorId);archiveSaved=true;
+  await updateYearJob(env,jobId,{progress:25,phase:'archive_saved',message:'สำรองข้อมูลปี '+sourceYear+' ครบถ้วนแล้ว'});
+  let targetData=null;
+  const archive=await env.DB.prepare('SELECT archive_key,checksum FROM financial_year_archives WHERE year=?').bind(targetYear).first();
+  if(archive){await updateYearJob(env,jobId,{progress:32,phase:'reading_archive',message:'กำลังตรวจสอบคลังข้อมูลปี '+targetYear});const decoded=await decodeYearArchive(env,archive.archive_key);if(!decoded||decoded.checksum!==archive.checksum)throw new Error('ตรวจสอบความถูกต้องของคลังข้อมูลปี '+targetYear+' ไม่ผ่าน');targetData=decoded.data}
+  else targetData=freshYearDataFrom(sourceSnapshot,targetYear);
+  await updateYearJob(env,jobId,{progress:40,phase:'restoring',message:'กำลังเตรียมข้อมูลปี '+targetYear});
+  const restored=await replaceLiveYearData(env,targetData,jobId);
+  await env.DB.prepare("UPDATE financial_years SET status='archived' WHERE year=?").bind(sourceYear).run();
+  await env.DB.prepare("INSERT INTO financial_years(year,status,created_by,published_at) VALUES(?,'active',?,CURRENT_TIMESTAMP) ON CONFLICT(year) DO UPDATE SET status='active',published_at=CURRENT_TIMESTAMP").bind(targetYear,actorId).run();
+  const notice={version:crypto.randomUUID(),from_year:sourceYear,to_year:targetYear,published_at:new Date().toISOString(),published_by:actorId};
+  await env.DB.batch([
+   env.DB.prepare("INSERT INTO settings(key,value) VALUES('current_financial_year',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(targetYear)),
+   env.DB.prepare("INSERT INTO settings(key,value) VALUES('year_notice',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(JSON.stringify(notice)),
+   env.DB.prepare("INSERT INTO settings(key,value) VALUES('year_switch_lock','') ON CONFLICT(key) DO UPDATE SET value=''"),
+   env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),actorId,'publish','financial_year',String(targetYear),JSON.stringify({from_year:sourceYear,to_year:targetYear,archive_checksum:saved.checksum,restored_rows:restored.inserted}))
+  ]);
+  await updateYearJob(env,jobId,{status:'completed',phase:'complete',progress:100,message:'เผยแพร่ปีการเงิน พ.ศ. '+targetYear+' เรียบร้อยแล้ว',error:null});
+ }catch(error){
+  console.error('Financial year switch failed',jobId,error);
+  try{if(sourceSnapshot&&archiveSaved)await replaceLiveYearData(env,sourceSnapshot,null);await putYearSetting(env,'current_financial_year',String(sourceYear));await putYearSetting(env,'year_switch_lock','');await env.DB.prepare("UPDATE financial_years SET status='active' WHERE year=?").bind(sourceYear).run()}
+  catch(rollbackError){console.error('Financial year rollback failed; maintenance lock retained',rollbackError)}
+  await updateYearJob(env,jobId,{status:'failed',phase:'failed',progress:0,message:'ไม่สามารถเปลี่ยนปีการเงินได้ ระบบได้พยายามคืนข้อมูลปีเดิม',error:String(error?.message||error)});
+ }
+}
+
 export default {async scheduled(controller,env,ctx){
  try{
   const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all();
@@ -434,7 +532,7 @@ export default {async scheduled(controller,env,ctx){
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),'admin-001','auto_create','contribution_period',id,JSON.stringify({week_start:date,amount,due_at:due})).run();
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระ '+due).run();
  }catch(error){console.error('SSFinance weekly contribution schedule failed',error)}
-},async fetch(request,env){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}if(url.pathname==='/setup'&&request.method==='GET')return new Response("<!doctype html><html lang='th'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>ตั้งค่าผู้ดูแลระบบ</title><style>body{font-family:Arial,sans-serif;background:#fcf6f8;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:white;padding:30px;border-radius:20px;max-width:420px;width:90%;box-shadow:0 10px 40px #5002}input,button{width:100%;padding:13px;margin:9px 0;border:1px solid #ddd;border-radius:10px;box-sizing:border-box}button{background:#760d35;color:white;border:0}</style><form class='box' id='f'><h2>ตั้งค่าผู้ดูแลระบบครั้งแรก</h2><p>กำหนดรหัสผ่านสำหรับบัญชีผู้ดูแลระบบสูงสุด</p><input id='token' placeholder='รหัสตั้งค่าเริ่มต้น' required><input id='password' type='password' minlength='10' placeholder='กำหนดรหัสผ่านอย่างน้อย 10 ตัวอักษร' required><button>บันทึกและเปิดใช้งาน</button><p id='message'></p></form><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const d=await r.json();document.getElementById('message').textContent=d.message||'เกิดข้อผิดพลาด';if(r.ok)setTimeout(()=>location.href='/',1200)}</script></html>",{headers:{'content-type':'text/html; charset=utf-8'}});if(url.pathname.startsWith('/api/')){if(url.pathname==='/api/bootstrap'&&request.method==='POST'){const count=await env.DB.prepare('SELECT COUNT(*) n FROM users').first();if(count.n>0)return json({message:'ระบบได้รับการตั้งค่าแล้ว'},409);const v=await request.json();if(!env.BOOTSTRAP_TOKEN||v.token!==env.BOOTSTRAP_TOKEN||!v.password||String(v.password).length<10)return json({message:'ไม่สามารถดำเนินการตั้งค่าได้'},403);const salt=crypto.randomUUID().replaceAll('-','');const hash=await passwordHash(String(v.password),salt);await env.DB.prepare('INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)').bind('admin-001','ADMIN0064982','ผู้ดูแลระบบสูงสุด',salt+'$'+hash,'super_admin').run();return json({ok:true,message:'ตั้งค่าผู้ดูแลระบบเรียบร้อยแล้ว'})}if(request.method==='OPTIONS')return new Response(null,{status:204});if(url.pathname==='/api/branding/config'&&request.method==='GET'){
+},async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}if(url.pathname==='/setup'&&request.method==='GET')return new Response("<!doctype html><html lang='th'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>ตั้งค่าผู้ดูแลระบบ</title><style>body{font-family:Arial,sans-serif;background:#fcf6f8;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:white;padding:30px;border-radius:20px;max-width:420px;width:90%;box-shadow:0 10px 40px #5002}input,button{width:100%;padding:13px;margin:9px 0;border:1px solid #ddd;border-radius:10px;box-sizing:border-box}button{background:#760d35;color:white;border:0}</style><form class='box' id='f'><h2>ตั้งค่าผู้ดูแลระบบครั้งแรก</h2><p>กำหนดรหัสผ่านสำหรับบัญชีผู้ดูแลระบบสูงสุด</p><input id='token' placeholder='รหัสตั้งค่าเริ่มต้น' required><input id='password' type='password' minlength='10' placeholder='กำหนดรหัสผ่านอย่างน้อย 10 ตัวอักษร' required><button>บันทึกและเปิดใช้งาน</button><p id='message'></p></form><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const d=await r.json();document.getElementById('message').textContent=d.message||'เกิดข้อผิดพลาด';if(r.ok)setTimeout(()=>location.href='/',1200)}</script></html>",{headers:{'content-type':'text/html; charset=utf-8'}});if(url.pathname.startsWith('/api/')){if(url.pathname==='/api/bootstrap'&&request.method==='POST'){const count=await env.DB.prepare('SELECT COUNT(*) n FROM users').first();if(count.n>0)return json({message:'ระบบได้รับการตั้งค่าแล้ว'},409);const v=await request.json();if(!env.BOOTSTRAP_TOKEN||v.token!==env.BOOTSTRAP_TOKEN||!v.password||String(v.password).length<10)return json({message:'ไม่สามารถดำเนินการตั้งค่าได้'},403);const salt=crypto.randomUUID().replaceAll('-','');const hash=await passwordHash(String(v.password),salt);await env.DB.prepare('INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)').bind('admin-001','ADMIN0064982','ผู้ดูแลระบบสูงสุด',salt+'$'+hash,'super_admin').run();return json({ok:true,message:'ตั้งค่าผู้ดูแลระบบเรียบร้อยแล้ว'})}if(request.method==='OPTIONS')return new Response(null,{status:204});if(url.pathname==='/api/branding/config'&&request.method==='GET'){
  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('logo_scale','login_logo_scale')").all();
  const config=Object.fromEntries((rows.results||[]).map(row=>[row.key,Number(row.value)]));
  return json({logo_scale:Number(config.logo_scale||150),login_logo_scale:Number(config.login_logo_scale||100)});
