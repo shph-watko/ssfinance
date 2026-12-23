@@ -349,8 +349,8 @@ async function waitForYearSwitch(state){
  for(let attempt=0;attempt<240;attempt++){
   const current=await api('/financial-years/state'),job=current.active_job;
   if(window.Swal&&Swal.getHtmlContainer()){const bar=Swal.getHtmlContainer().querySelector('#yearSwitchBar'),pct=Swal.getHtmlContainer().querySelector('#yearSwitchPercent'),msg=Swal.getHtmlContainer().querySelector('#yearSwitchMessage');if(bar)bar.style.width=(job?.progress||0)+'%';if(pct)pct.textContent=(job?.progress||0)+'%';if(msg)msg.textContent=job?.message||'กำลังดำเนินการเปลี่ยนปีการเงิน'}
-  if(job?.status==='failed'){if(window.Swal)await Swal.fire({icon:'error',title:'ระบบหยุดการเปลี่ยนปีการเงิน',text:job.error||job.message||'กรุณาติดต่อผู้ดูแลระบบสูงสุด',allowOutsideClick:false,confirmButtonColor:'#760d35'});else window.alert(job.error||job.message);return false}
-  if(!current.lock_active){
+  if(job?.status==='failed'&&current.lock_active){if(window.Swal)await Swal.fire({icon:'error',title:'ระบบหยุดการเปลี่ยนปีการเงิน',text:job.error||job.message||'กรุณาติดต่อผู้ดูแลระบบสูงสุด',allowOutsideClick:false,confirmButtonColor:'#760d35'});else window.alert(job.error||job.message);return false}
+  if(!current.lock_active){if(job?.status==='failed'){if(window.Swal)await Swal.fire({icon:'warning',title:'การเปลี่ยนปีการเงินไม่สำเร็จ',text:'ระบบคืนข้อมูลปีเดิมแล้ว จึงสามารถใช้งานปีเดิมต่อได้',confirmButtonColor:'#760d35'});return true}
    if(window.Swal)await Swal.fire({icon:'success',title:'เปลี่ยนปีการเงินเรียบร้อยแล้ว',text:'ระบบกำลังเตรียมข้อมูลสำหรับปีการเงิน พ.ศ. '+current.current_year,confirmButtonColor:'#760d35',allowOutsideClick:false});
    return true;
   }
@@ -595,7 +595,7 @@ async function decodeYearArchive(env,key){
  return {data,checksum,size:compressed.byteLength};
 }
 async function writeYearArchive(env,year,data,actorId){
- const encoded=await encodeYearArchive(data),key='financial-years/'+String(year)+'/archive-v1.json.gz';
+ const encoded=await encodeYearArchive(data),key='financial-years/'+String(year)+'/archive-v1-'+Date.now()+'-'+crypto.randomUUID()+'.json.gz';
  await env.FILES.put(key,encoded.bytes,{httpMetadata:{contentType:'application/gzip',cacheControl:'private, no-store',contentDisposition:'attachment; filename="ssfinance-year-'+year+'.json.gz"'}});
  const rowCounts=Object.fromEntries(YEAR_DATA_TABLES.map(t=>[t,(data.tables?.[t]||[]).length]));
  await env.DB.prepare('INSERT INTO financial_year_archives(year,archive_key,checksum,row_counts,archived_by,archived_at,format_version) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP,1) ON CONFLICT(year) DO UPDATE SET archive_key=excluded.archive_key,checksum=excluded.checksum,row_counts=excluded.row_counts,archived_by=excluded.archived_by,archived_at=CURRENT_TIMESTAMP,format_version=1').bind(Number(year),key,encoded.checksum,JSON.stringify(rowCounts),actorId||null).run();
@@ -645,7 +645,7 @@ async function runYearSwitch(env,jobId,actorId,targetYear){
   await updateYearJob(env,jobId,{progress:25,phase:'archive_saved',message:'สำรองข้อมูลปี '+sourceYear+' ครบถ้วนแล้ว'});
   let targetData=null;
   const archive=await env.DB.prepare('SELECT archive_key,checksum FROM financial_year_archives WHERE year=?').bind(targetYear).first();
-  if(archive){await updateYearJob(env,jobId,{progress:32,phase:'reading_archive',message:'กำลังตรวจสอบคลังข้อมูลปี '+targetYear});const decoded=await decodeYearArchive(env,archive.archive_key);if(!decoded||decoded.checksum!==archive.checksum)throw new Error('ตรวจสอบความถูกต้องของคลังข้อมูลปี '+targetYear+' ไม่ผ่าน');targetData=decoded.data}
+  if(archive){await updateYearJob(env,jobId,{progress:32,phase:'reading_archive',message:'กำลังตรวจสอบคลังข้อมูลปี '+targetYear});const decoded=await decodeYearArchive(env,archive.archive_key);if(!decoded||decoded.checksum!==archive.checksum||Number(decoded.data.year)!==Number(targetYear))throw new Error('ตรวจสอบความถูกต้องของคลังข้อมูลปี '+targetYear+' ไม่ผ่าน');targetData=decoded.data}
   else targetData=freshYearDataFrom(sourceSnapshot,targetYear);
   await updateYearJob(env,jobId,{progress:40,phase:'restoring',message:'กำลังเตรียมข้อมูลปี '+targetYear});
   const restored=await replaceLiveYearData(env,targetData,jobId);
@@ -740,7 +740,7 @@ if(yearNotice&&u.role!=='super_admin'&&!yearPublicPaths.includes(url.pathname)&&
 if(url.pathname==='/api/financial-years/state'&&request.method==='GET'){
  const current=Number(await yearSetting(env,'current_financial_year','2569')),ack=yearNotice?await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first():null;
  const years=await env.DB.prepare('SELECT y.year,y.status,y.created_at,y.published_at,CASE WHEN a.year IS NULL THEN 0 ELSE 1 END has_archive,a.archived_at,a.row_counts FROM financial_years y LEFT JOIN financial_year_archives a ON a.year=y.year ORDER BY y.year DESC').all();
- const activeJob=await env.DB.prepare('SELECT id,target_year,status,phase,progress,message,created_at,updated_at,error FROM financial_year_jobs ORDER BY created_at DESC LIMIT 1').first();
+ const activeJob=await env.DB.prepare('SELECT id,target_year,status,phase,progress,message,created_at,updated_at,error FROM financial_year_jobs ORDER BY created_at DESC,rowid DESC LIMIT 1').first();
  return json({current_year:current,notice:yearNotice,needs_update:!!(yearNotice&&u.role!=='super_admin'&&ack?.notice_version!==yearNotice.version),lock_active:!!lockValue,years:years?.results||[],active_job:activeJob||null});
 }
 if(url.pathname==='/api/financial-years'&&request.method==='POST'){
@@ -760,7 +760,7 @@ if(url.pathname==='/api/financial-years/publish'&&request.method==='POST'){
  if(!await env.DB.prepare('SELECT year FROM financial_years WHERE year=?').bind(target).first())return json({message:'กรุณาเพิ่มปีการเงินนี้ก่อนเผยแพร่'},404);
  const jobId=crypto.randomUUID(),lock=await env.DB.prepare("UPDATE settings SET value=? WHERE key='year_switch_lock' AND value=''").bind(jobId).run();
  if(!(lock.meta?.changes||0))return json({message:'มีการเปลี่ยนปีการเงินกำลังดำเนินการอยู่'},409);
- await env.DB.prepare("INSERT INTO financial_year_jobs(id,source_year,target_year,job_type,status,phase,progress,message,actor_id) VALUES(?,?,?,'publish','queued','queued',0,'กำลังเตรียมการเผยแพร่',?)").bind(jobId,source,target,u.id).run();
+ try{await env.DB.prepare("INSERT INTO financial_year_jobs(id,source_year,target_year,job_type,status,phase,progress,message,actor_id) VALUES(?,?,?,'publish','queued','queued',0,'กำลังเตรียมการเผยแพร่',?)").bind(jobId,source,target,u.id).run()}catch(error){await putYearSetting(env,'year_switch_lock','');throw error}
  ctx.waitUntil(runYearSwitch(env,jobId,u.id,target));return json({ok:true,job_id:jobId,source_year:source,target_year:target});
 }
 const yearJobMatch=url.pathname.match(/^\/api\/financial-years\/jobs\/([a-f0-9-]+)$/i);
