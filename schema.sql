@@ -152,3 +152,4 @@ INSERT OR IGNORE INTO financial_years(year,status,created_at) VALUES (2569,'acti
 CREATE INDEX IF NOT EXISTS idx_annual_archives_date ON financial_year_archives(archived_at);
 CREATE INDEX IF NOT EXISTS idx_announcement_active ON system_announcements(active,published_at);
 CREATE INDEX IF NOT EXISTS idx_financial_year_jobs_status ON financial_year_jobs(status,created_at);
+CREATE INDEX IF NOT EXISTS idx_financial_year_imports_target ON financial_year_imports(target_year,resource);
