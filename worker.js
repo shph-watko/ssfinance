@@ -79,12 +79,51 @@ function updateHeaderClock(){
  if(time)time.textContent=new Intl.DateTimeFormat('th-TH',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Asia/Bangkok'}).format(now)+' น.';
 }
 function startHeaderClock(){if(headerClockTimer)clearInterval(headerClockTimer);updateHeaderClock();headerClockTimer=setInterval(updateHeaderClock,1000)}
-async function api(path,opts={}){const r=await fetch('/api'+path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้');return d}
+async function api(path,opts={}){const r=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้');return d}
 function money(n){return new Intl.NumberFormat('th-TH',{style:'currency',currency:'THB'}).format((n||0)/100)}
 function initLogoImages(root=document){fetch('/api/branding/config').then(r=>r.ok?r.json():null).then(config=>{if(!config)return;document.querySelectorAll('.brandmark[data-logo-scope="sidebar"]').forEach(el=>el.style.setProperty('--logo-scale',String(config.logo_scale||150)));document.querySelectorAll('.brandmark[data-logo-scope="login"]').forEach(el=>el.style.setProperty('--login-logo-scale',String(config.login_logo_scale||100)))}).catch(()=>{});root.querySelectorAll('[data-logo]').forEach(img=>{const fallback=img.parentElement?.querySelector('[data-logo-fallback]');img.onload=()=>{img.style.display='block';if(fallback)fallback.style.display='none'};img.onerror=()=>{img.style.display='none';if(fallback)fallback.style.display=''};if(img.complete&&img.naturalWidth>0)img.onload()})}
 initLogoImages(app);
 function nextDueAt(day,clock){const now=new Date(),parts=String(clock||'23:59').split(':').map(Number),target=new Date(now.getFullYear(),now.getMonth(),now.getDate());let shift=(Number(day??3)-target.getDay()+7)%7;target.setDate(target.getDate()+shift);target.setHours(parts[0]||0,parts[1]||0,0,0);if(target<=now)target.setDate(target.getDate()+7);return target.getFullYear()+'-'+String(target.getMonth()+1).padStart(2,'0')+'-'+String(target.getDate()).padStart(2,'0')+'T'+String(target.getHours()).padStart(2,'0')+':'+String(target.getMinutes()).padStart(2,'0')}
-function loginView(){app.innerHTML=loginMarkup;initLogoImages(app);const f=document.getElementById('login');if(!f)return;const remember=f.elements.namedItem('remember');let rememberConfirmed=false;remember.addEventListener('change',async()=>{if(!remember.checked){rememberConfirmed=false;return}remember.disabled=true;try{if(window.Swal){const result=await Swal.fire({icon:'warning',title:'คำเตือนด้านความปลอดภัย',text:'หากท่านไม่ได้ใช้งานระบบเป็นเวลานาน หรือใช้อุปกรณ์สาธารณะ กรุณาออกจากระบบทุกครั้งเพื่อความปลอดภัย การจดจำการเข้าสู่ระบบจะคงสถานะไว้ 7 วัน',showCancelButton:true,confirmButtonText:'รับทราบและดำเนินการต่อ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'});rememberConfirmed=!!result.isConfirmed}else{rememberConfirmed=window.confirm('การจดจำการเข้าสู่ระบบจะคงสถานะไว้ 7 วัน โปรดออกจากระบบเมื่อใช้อุปกรณ์สาธารณะ')}if(!rememberConfirmed)remember.checked=false}catch(_){remember.checked=false;rememberConfirmed=false}finally{remember.disabled=false}});f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;try{await api('/login',{method:'POST',body:JSON.stringify({username:f.elements.namedItem('username').value,password:f.elements.namedItem('password').value,remember:remember.checked&&rememberConfirmed})});await dashboard()}catch(err){if(window.Swal)Swal.fire({icon:'error',title:'ไม่สามารถเข้าสู่ระบบได้',text:err.message,confirmButtonColor:'#760d35'});else window.alert('ไม่สามารถเข้าสู่ระบบได้')}finally{b.disabled=false}}}
+function bindLoginForm(f){
+ if(!f||f.dataset.loginBound==='1')return;
+ f.dataset.loginBound='1';
+ const remember=f.elements.namedItem('remember');
+ let rememberConfirmed=false;
+ remember.addEventListener('change',async()=>{
+  if(!remember.checked){rememberConfirmed=false;return}
+  remember.disabled=true;
+  try{
+   if(window.Swal){
+    const result=await Swal.fire({icon:'warning',title:'คำเตือนด้านความปลอดภัย',text:'หากท่านไม่ได้ใช้งานระบบเป็นเวลานาน หรือใช้อุปกรณ์สาธารณะ กรุณาออกจากระบบทุกครั้งเพื่อความปลอดภัย การจดจำการเข้าสู่ระบบจะคงสถานะไว้ 7 วัน',showCancelButton:true,confirmButtonText:'รับทราบและดำเนินการต่อ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'});
+    rememberConfirmed=!!result.isConfirmed;
+   }else rememberConfirmed=window.confirm('การจดจำการเข้าสู่ระบบจะคงสถานะไว้ 7 วัน โปรดออกจากระบบเมื่อใช้อุปกรณ์สาธารณะ');
+   if(!rememberConfirmed)remember.checked=false;
+  }catch(_){remember.checked=false;rememberConfirmed=false}
+  finally{remember.disabled=false}
+ });
+ f.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const b=f.querySelector('button'),username=f.elements.namedItem('username').value.trim(),password=f.elements.namedItem('password').value;
+  b.disabled=true;
+  try{
+   await api('/login',{method:'POST',body:JSON.stringify({username,password,remember:remember.checked&&rememberConfirmed})});
+   const session=await api('/me');
+   if(!session.user)throw new Error('ยืนยันเซสชันไม่สำเร็จ กรุณาลองเข้าสู่ระบบอีกครั้ง');
+   await dashboard();
+  }catch(err){
+   const message='ไม่สามารถเข้าสู่ระบบได้: '+(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้');
+   const errorBox=document.getElementById('loginError');
+   if(errorBox){errorBox.textContent=message;errorBox.style.display='block'}
+   if(window.Swal)Swal.fire({icon:'error',title:'ไม่สามารถเข้าสู่ระบบได้',text:err.message||'เกิดข้อผิดพลาด',confirmButtonColor:'#760d35'});
+   else window.alert(message);
+  }finally{b.disabled=false}
+ });
+}
+function loginView(){
+ const existing=document.getElementById('login');
+ if(existing){initLogoImages(app);bindLoginForm(existing);return}
+ app.innerHTML=loginMarkup;initLogoImages(app);bindLoginForm(document.getElementById('login'));
+}
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]})}
 function notify(title,icon){if(window.Swal)Swal.fire({icon:icon||'success',title:title,confirmButtonColor:'#760d35'});else window.alert(title)}
 function page(title,subtitle,body){const area=document.getElementById('pageContent');area.innerHTML='<div style="margin:0 0 18px"><h2 style="margin:0;color:var(--wine)">'+esc(title)+'</h2><div class="muted">'+esc(subtitle||'')+'</div></div>'+body}
@@ -320,7 +359,8 @@ const notificationData=await api('/notifications');const notificationBox=documen
  document.getElementById('memberGoProjects').onclick=()=>loadView('projects');
 }window.ssUser=me.user;window.ssDashboardContent=document.getElementById('pageContent').innerHTML;drawDashboardChart(s);wireNavigation();
 }
-(async()=>{try{await api('/me');await dashboard()}catch{loginView()}})();
+initLogoImages(app);bindLoginForm(document.getElementById('login'));
+(async()=>{try{await api('/me');await dashboard()}catch{if(!document.getElementById('login'))loginView()}})();
 </script></body></html>`;
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const roleLabels={super_admin:'ผู้ดูแลระบบสูงสุด',president:'ประธานสาขา',vice_president:'รองประธานสาขา',treasurer:'เหรัญญิก',member:'สมาชิกทั่วไป'};
