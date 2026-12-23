@@ -339,8 +339,59 @@ async function renderMembers(){
  const importForm=document.getElementById('memberImportForm');if(importForm)importForm.onsubmit=async e=>{e.preventDefault();try{const file=importForm.elements.namedItem('memberFile').files[0];if(!window.XLSX||!file)throw new Error('ไม่สามารถอ่านไฟล์ได้');const wb=XLSX.read(await file.arrayBuffer(),{type:'array'}),sheet=wb.Sheets[wb.SheetNames[0]],members=XLSX.utils.sheet_to_json(sheet,{defval:''});const result=await api('/members/import',{method:'POST',body:JSON.stringify({members})});notify('นำเข้าสำเร็จ '+result.inserted+' รายการ และข้าม '+result.skipped+' รายการ');renderMembers()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
  document.querySelectorAll('[data-role-save]').forEach(button=>button.onclick=async()=>{const id=button.dataset.roleSave,select=document.querySelector('[data-role-select="'+id+'"]'),loginInput=document.querySelector('[data-login-id="'+id+'"]');if(!select||!loginInput)return;button.disabled=true;try{await api('/members/role',{method:'POST',body:JSON.stringify({user_id:id,role:select.value,login_id:loginInput.value})});notify('ปรับปรุงสิทธิ์และรหัสเข้าใช้งานเรียบร้อยแล้ว');renderMembers()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}finally{button.disabled=false}});
 }
+function auditActionLabel(action){
+ const labels={login:'เข้าสู่ระบบ',logout:'ออกจากระบบ',create:'สร้างรายการ',update:'ปรับปรุงข้อมูล',delete:'ลบรายการ',approve:'อนุมัติรายการ',reject:'ไม่อนุมัติรายการ',migration:'ปรับปรุงระบบ',publish:'เผยแพร่ข้อมูล',archive:'จัดเก็บข้อมูล',restore:'กู้คืนข้อมูล',upload:'อัปโหลดไฟล์',download:'ดาวน์โหลดไฟล์'};
+ return labels[String(action||'').toLowerCase()]||String(action||'ดำเนินการ');
+}
+function auditEntityLabel(entity){
+ const labels={session:'การเข้าใช้งาน',branding:'รูปแบบและตราสัญลักษณ์',settings:'การตั้งค่าระบบ',user:'บัญชีผู้ใช้',member:'สมาชิก',bank_account:'บัญชีธนาคาร',transaction:'รายการทางการเงิน',project:'โครงการ',document:'เอกสาร',financial_year:'ปีการเงิน',system:'ระบบ'};
+ return labels[String(entity||'').toLowerCase()]||String(entity||'ข้อมูลทั่วไป');
+}
+function auditDetailLabel(key){
+ const labels={scope:'ส่วนที่ปรับปรุง',scale:'ขนาดที่กำหนด',font:'แบบอักษร',object_key:'ไฟล์ที่จัดเก็บ',size:'ขนาดไฟล์',content_type:'รูปแบบไฟล์',student_id:'รหัสนักเรียน/สมาชิก',display_name:'ชื่อผู้ใช้',contribution_amount:'เงินสมทบ',late_fee_per_day:'ค่าปรับต่อวัน',contribution_due_day:'วันครบกำหนดชำระ',contribution_due_time:'เวลาครบกำหนด',logo_scale:'ขนาดตราสัญลักษณ์'};
+ return labels[key]||key.replace(/_/g,' ');
+}
+function auditValueLabel(key,value){
+ if(key==='scope'){const m={sidebar:'แถบเมนูด้านข้าง',login:'หน้าเข้าสู่ระบบ',dashboard:'หน้าหลัก'};return m[value]||String(value)}
+ if(key==='content_type'){const m={'image/png':'รูปภาพ PNG','image/jpeg':'รูปภาพ JPEG','font/ttf':'ไฟล์แบบอักษร'};return m[value]||String(value)}
+ if(key==='size'&&Number.isFinite(Number(value)))return Number(value).toLocaleString('th-TH')+' ไบต์';
+ if(key==='scale'&&Number.isFinite(Number(value)))return Number(value)+'%';
+ if(key==='logo_scale'&&Number.isFinite(Number(value)))return Number(value)+'%';
+ if(key==='contribution_amount'||key==='late_fee_per_day')return Number(value).toLocaleString('th-TH')+' บาท';
+ if(key==='contribution_due_day')return 'วันที่ '+value;
+ if(key==='contribution_due_time')return String(value)+' น.';
+ return String(value);
+}
+function formatAuditDetails(item){
+ const raw=item.details;
+ if(raw===null||raw===undefined||raw===''){
+  if(item.action==='login'||item.entity==='session')return 'เข้าสู่ระบบสำเร็จ';
+  return 'ไม่มีรายละเอียดเพิ่มเติม';
+ }
+ let data=raw;
+ if(typeof raw==='string'){
+  try{data=JSON.parse(raw)}catch(_){return raw}
+ }
+ if(Array.isArray(data)){
+  const settingNames={contribution_amount:'เงินสมทบ',late_fee_per_day:'ค่าปรับต่อวัน',contribution_due_day:'วันครบกำหนดชำระ',contribution_due_time:'เวลาครบกำหนด',logo_scale:'ขนาดตราสัญลักษณ์'};
+  const parts=data.filter(x=>Array.isArray(x)&&x.length>=2).map(([key,value])=>(settingNames[key]||auditDetailLabel(key))+' : '+auditValueLabel(key,value));
+  return parts.length?'ปรับปรุงการตั้งค่าระบบ ได้แก่ '+parts.join(' • '):'ปรับปรุงข้อมูลระบบ';
+ }
+ if(data&&typeof data==='object'){
+  const parts=Object.entries(data).filter(([k])=>k!=='password'&&k!=='token'&&k!=='secret').map(([key,value])=>auditDetailLabel(key)+' : '+auditValueLabel(key,value));
+  if(item.entity==='branding'){
+   const scope=data.scope?auditValueLabel('scope',data.scope):'รูปแบบระบบ';
+   if(data.font)return 'กำหนดแบบอักษร'+(data.font?'เป็น '+data.font:'')+(data.size?' ขนาดไฟล์ '+auditValueLabel('size',data.size):'');
+   if(data.object_key&&String(data.object_key).includes('logo'))return 'ปรับปรุงตราสัญลักษณ์'+(data.content_type?' ('+auditValueLabel('content_type',data.content_type)+')':'');
+   if(data.scale!==undefined)return 'ปรับขนาดการแสดงผล'+(data.scope?'ใน'+scope:'')+'เป็น '+auditValueLabel('scale',data.scale);
+  }
+  if(item.entity==='user'&&data.display_name)return 'เพิ่มบัญชีผู้ใช้ '+data.display_name+(data.student_id?' (รหัส '+data.student_id+')':'');
+  return parts.length?parts.join(' • '):'ปรับปรุงข้อมูลเรียบร้อยแล้ว';
+ }
+ return String(data);
+}
 async function renderAudit(){
- const d=await api('/audit'),rows=(d.items||[]).map(x=>'<tr><td>'+esc(x.created_at)+'</td><td>'+esc(x.display_name||x.username||'ระบบ')+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.entity)+'</td><td>'+esc(x.details||'')+'</td></tr>');
+ const d=await api('/audit'),rows=(d.items||[]).map(x=>'<tr><td>'+esc(x.created_at)+'</td><td>'+esc(x.display_name||x.username||'ระบบ')+'</td><td>'+esc(auditActionLabel(x.action))+'</td><td>'+esc(auditEntityLabel(x.entity))+'</td><td>'+esc(formatAuditDetails(x))+'</td></tr>');
  page('ประวัติการดำเนินการ','ตรวจสอบผู้ดำเนินการ รายการ และวันเวลาที่ทำรายการ', '<section class="card"><h3>ประวัติการทำรายการล่าสุด</h3>'+table(['วันและเวลา','ผู้ดำเนินการ','การกระทำ','ประเภทข้อมูล','รายละเอียด'],rows)+'</section>');
 }
 
