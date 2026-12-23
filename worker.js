@@ -825,7 +825,7 @@ if(announcementFileMatch&&request.method==='GET'){
  const row=await env.DB.prepare('SELECT * FROM system_announcements WHERE id=? AND (active=1 OR ?=1)').bind(announcementFileMatch[1],u.role==='super_admin'?1:0).first();if(!row)return json({message:'ไม่พบไฟล์ประกาศ'},404);
  const kind=url.searchParams.get('kind')==='image'?'image':'attachment',key=kind==='image'?row.image_key:row.attachment_key,type=kind==='image'?row.image_type:row.attachment_type;if(!key)return json({message:'ไม่พบไฟล์แนบ'},404);
  const object=await env.FILES.get(key);if(!object)return json({message:'ไม่พบไฟล์ในคลัง'},404);
- return new Response(object.body,{headers:{'content-type':type||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff','content-disposition':"inline; filename*=UTF-8''"+encodeURIComponent(kind==='image'?'announcement-image':row.attachment_name||'attachment')}});
+ return new Response(object.body,{headers:{'content-type':type||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff','content-disposition':kind==='image'?"inline; filename*=UTF-8''announcement-image":"attachment; filename*=UTF-8''"+encodeURIComponent(row.attachment_name||'attachment')}});
 }
 const announcementReadMatch=url.pathname.match(/^\/api\/announcements\/([a-f0-9-]+)\/read$/i);
 if(announcementReadMatch&&request.method==='POST'){await env.DB.prepare('INSERT OR IGNORE INTO announcement_reads(announcement_id,user_id) SELECT id,? FROM system_announcements WHERE id=? AND active=1').bind(u.id,announcementReadMatch[1]).run();return json({ok:true})}
