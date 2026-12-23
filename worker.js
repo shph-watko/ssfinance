@@ -938,7 +938,7 @@ if(url.pathname==='/api/announcements'&&request.method==='POST'){
  if(!['all','roles','users'].includes(audienceType)||!Array.isArray(audienceRoles)||!Array.isArray(audienceUserIds))return json({message:'กรุณาเลือกกลุ่มเป้าหมายให้ถูกต้อง'},400);
  audienceRoles=[...new Set(audienceRoles.map(String))];audienceUserIds=[...new Set(audienceUserIds.map(String))];
  if(audienceType==='roles'&&(!audienceRoles.length||audienceRoles.some(r=>!allowedAudienceRoles.includes(r))))return json({message:'กรุณาเลือกกลุ่มสิทธิ์ที่ต้องการส่งประกาศ'},400);
- if(audienceType==='users'&&!audienceUserIds.length)return json({message:'กรุณาเลือกผู้รับประกาศอย่างน้อย 1 คน'},400);
+ if(audienceType==='users'&&(!audienceUserIds.length||audienceUserIds.length>200))return json({message:'กรุณาเลือกผู้รับประกาศ 1–200 คน'},400);
  if(audienceType!=='roles')audienceRoles=[];if(audienceType!=='users')audienceUserIds=[];
  if(audienceType==='users'){const valid=await env.DB.prepare("SELECT COUNT(*) AS total FROM users WHERE active=1 AND id IN ("+audienceUserIds.map(()=>'?').join(',')+")").bind(...audienceUserIds).first();if(Number(valid?.total)!==audienceUserIds.length)return json({message:'พบผู้ใช้ที่ไม่มีอยู่หรือปิดใช้งาน กรุณาโหลดรายชื่อใหม่'},400)}
  if(!title||!body||title.length>180||body.length>12000)return json({message:'กรุณาระบุหัวข้อและเนื้อหาประกาศให้ถูกต้อง'},400);
