@@ -220,11 +220,28 @@ async function renderReimbursements(){
  const form=document.getElementById('requestForm');if(form)form.onsubmit=async e=>{e.preventDefault();try{const response=await fetch('/api/reimbursements',{method:'POST',body:new FormData(form)});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถส่งคำขอได้')}notify('ส่งคำขอเบิกจ่ายแล้ว');renderReimbursements()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
  document.querySelectorAll('[data-request]').forEach(button=>button.onclick=async()=>{const id=button.dataset.request,action=button.dataset.action;try{if(action==='pay'){const fd=new FormData();fd.set('request_id',id);fd.set('action','pay');const select=document.querySelector('[data-account-for="'+id+'"]'),proof=document.querySelector('[data-payment-proof-for="'+id+'"]');if(select)fd.set('account_id',select.value);if(proof?.files?.[0])fd.set('proof',proof.files[0]);const response=await fetch('/api/reimbursements/action',{method:'POST',body:fd});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถบันทึกการจ่ายได้')}}else await api('/reimbursements/action',{method:'POST',body:JSON.stringify({request_id:id,action})});notify('บันทึกผลการดำเนินการเรียบร้อยแล้ว');renderReimbursements()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}});
 }
+async function openArchiveImport(resource){
+ const state=await api('/financial-years/state'),years=(state.years||[]).filter(x=>x.has_archive&&Number(x.year)!==Number(state.current_year));
+ if(!years.length){notify('ยังไม่มีคลังข้อมูลปีเก่าให้เลือก','info');return}
+ const yearOptions=Object.fromEntries(years.map(x=>[String(x.year),'พ.ศ. '+x.year]));
+ const selected=window.Swal?await Swal.fire({title:'เลือกปีการเงินย้อนหลัง',input:'select',inputOptions:yearOptions,inputPlaceholder:'เลือกปีที่ต้องการ',showCancelButton:true,confirmButtonText:'ค้นหาข้อมูล',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'}).then(x=>x.value):{value:window.prompt('ระบุปี พ.ศ. ที่ต้องการ')};
+ const year=Number(selected?.value);if(!year)return;
+ const result=await api('/financial-years/archive-items?year='+encodeURIComponent(year)+'&resource='+encodeURIComponent(resource)),items=result.items||[];
+ if(!items.length){notify('ไม่พบข้อมูลในปีที่เลือก หรือบัญชีนี้ไม่มีสิทธิ์เข้าถึงข้อมูลดังกล่าว','info');return}
+ const options=Object.fromEntries(items.map((x,i)=>[String(x.id),resource==='projects'?String(x.name)+' — งบประมาณ '+money(x.budget_amount):String(x.title)+' — '+String(x.category)]));
+ const chosen=window.Swal?await Swal.fire({title:'เลือกข้อมูลที่ต้องการนำเข้า',input:'select',inputOptions:options,inputPlaceholder:'เลือกรายการ',showCancelButton:true,confirmButtonText:'ตรวจสอบรายการ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'}).then(x=>x.value):{value:window.prompt('ระบุรหัสรายการ')};
+ if(!chosen?.value)return;
+ const item=items.find(x=>x.id===chosen.value);if(!item)return;
+ const summary=resource==='projects'?'<p><b>'+esc(item.name)+'</b></p><p>'+esc(item.description||'ไม่มีรายละเอียด')+'</p><p>งบประมาณ '+money(item.budget_amount)+'</p>':'<p><b>'+esc(item.title)+'</b></p><p>'+esc(item.category)+'</p><p>ไฟล์แนบต้นฉบับจะยังคงอยู่ในคลัง R2</p>';
+ const confirmed=window.Swal?await Swal.fire({title:'ยืนยันการนำเข้าข้อมูล',html:summary+'<p>ข้อมูลจะถูกคัดลอกไปยังปีการเงินปัจจุบัน โดยไม่แก้ไขข้อมูลต้นฉบับใน Archive</p>',showCancelButton:true,confirmButtonText:'นำเข้าข้อมูล',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'}).then(x=>x.isConfirmed):window.confirm('นำเข้ารายการนี้หรือไม่');
+ if(!confirmed)return;
+ await api('/financial-years/import',{method:'POST',body:JSON.stringify({year,resource,record_id:item.id})});notify('นำเข้าข้อมูลจากปี พ.ศ. '+year+' เรียบร้อยแล้ว');
+}
 async function renderProjects(){
  const d=await api('/projects');const rows=(d.items||[]).map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.owner_name||'-')+'</td><td>'+money(x.budget_amount)+'</td><td>'+money(x.spent_amount||0)+'</td><td>'+money((x.budget_amount||0)-(x.spent_amount||0))+'</td><td>'+esc(x.status)+'</td></tr>');
  page('โครงการและกิจกรรม','จัดการโครงการ งบประมาณ ผู้รับผิดชอบ และค่าใช้จ่าย',
  '<section class="card"><h3>สร้างโครงการ</h3><form id="projectForm"><input class="field" name="name" required placeholder="ชื่อโครงการ"><input class="field" name="description" placeholder="รายละเอียดโครงการ"><input class="field" name="budget_amount" type="number" min="0" step="0.01" placeholder="งบประมาณ (บาท)" required><input class="field" name="start_date" type="date"><input class="field" name="end_date" type="date"><button class="primary">บันทึกโครงการ</button></form></section><section class="card"><h3>รายการโครงการ</h3>'+table(['โครงการ','ผู้รับผิดชอบ','งบประมาณ','ใช้ไป','คงเหลือ','สถานะ'],rows)+'</section>');
- if(!['super_admin','president','vice_president','treasurer'].includes(window.ssUser.role)){const form=document.getElementById('projectForm');if(form)form.closest('.card').hidden=true} document.getElementById('projectForm').onsubmit=async e=>{e.preventDefault();try{await api('/projects',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});notify('บันทึกโครงการแล้ว');renderProjects()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
+ if(['super_admin','president','vice_president','treasurer'].includes(window.ssUser.role)){document.querySelector('#pageContent .card').insertAdjacentHTML('beforeend','<button class="action" type="button" id="importOldProjects">ดึงโครงการจากปีการเงินย้อนหลัง</button>');document.getElementById('importOldProjects').onclick=()=>openArchiveImport('projects')}if(!['super_admin','president','vice_president','treasurer'].includes(window.ssUser.role)){const form=document.getElementById('projectForm');if(form)form.closest('.card').hidden=true} document.getElementById('projectForm').onsubmit=async e=>{e.preventDefault();try{await api('/projects',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});notify('บันทึกโครงการแล้ว');renderProjects()}catch(_){notify('เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
 }
 async function renderDocuments(){
  const categories=['ทั้งหมด','เอกสารการเงิน','เอกสารโครงการและกิจกรรม','เอกสารการประชุม','สลิปรายรับ','สลิปรายจ่าย','ใบเสร็จ','รายงาน','อื่น ๆ'];
@@ -238,7 +255,7 @@ async function renderDocuments(){
  await load();
  page('เอกสารและไฟล์','จัดเก็บหลักฐาน เอกสารที่เกี่ยวข้อง',
  '<section class="card"><h3>ค้นหาและจัดหมวดหมู่เอกสาร</h3><label>หมวดหมู่เอกสาร</label><select class="field" id="documentCategory">'+categories.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('')+'</select><label>ค้นหาชื่อเอกสารหรือหมวดหมู่</label><input class="field" id="documentSearch" placeholder="พิมพ์คำค้นหา"><div class="muted" id="documentCount"></div></section><section class="card"><h3>อัปโหลดเอกสารส่วนกลาง</h3><form id="documentForm"><label>ชื่อเอกสาร</label><input class="field" name="title" placeholder="ระบุชื่อเอกสาร" required><label>หมวดหมู่</label><select class="field" name="category">'+categories.filter(x=>x!=='ทั้งหมด').map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('')+'</select><label>เลือกไฟล์ (ไม่เกิน 10 MB)</label><input class="field" type="file" name="file" required><button class="primary">อัปโหลดเอกสาร</button></form></section><section class="card"><h3>เอกสารที่จัดเก็บ</h3>'+table(['ชื่อเอกสาร','หมวดหมู่','ผู้อัปโหลด','วันที่','เปิดดู'],[])+'</section>');
- const body=document.querySelector('#pageContent table tbody');if(body)body.id='documentRows';draw();
+ const body=document.querySelector('#pageContent table tbody');if(body)body.id='documentRows';draw();if(['super_admin','president','vice_president','treasurer'].includes(window.ssUser.role)){document.querySelector('#pageContent .card').insertAdjacentHTML('beforeend','<button class="action" type="button" id="importOldDocuments">ดึงเอกสารจากปีการเงินย้อนหลัง</button>');document.getElementById('importOldDocuments').onclick=()=>openArchiveImport('documents')}
  const category=document.getElementById('documentCategory'),search=document.getElementById('documentSearch');
  if(category)category.onchange=async()=>{selected=category.value;try{await load()}catch(err){notify(err.message||'ไม่สามารถค้นหาเอกสารได้','error')}};
  if(search){let timer=null;search.oninput=()=>{clearTimeout(timer);timer=setTimeout(async()=>{query=search.value;try{await load()}catch(err){notify(err.message||'ไม่สามารถค้นหาเอกสารได้','error')}},250)}}
@@ -679,7 +696,7 @@ if(lockValue&&u.role!=='super_admin'&&!yearPublicPaths.includes(url.pathname)&&!
 if(yearNotice&&u.role!=='super_admin'&&!yearPublicPaths.includes(url.pathname)&&!isJobPath){const ack=await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first();if(ack?.notice_version!==yearNotice.version)return json({message:'กรุณาอัปเดตระบบเพื่อเริ่มใช้งานปีการเงิน '+yearNotice.to_year,code:'YEAR_UPDATE_REQUIRED',year:yearNotice.to_year},423)}
 if(url.pathname==='/api/financial-years/state'&&request.method==='GET'){
  const current=Number(await yearSetting(env,'current_financial_year','2569')),ack=yearNotice?await env.DB.prepare('SELECT notice_version FROM user_year_updates WHERE user_id=?').bind(u.id).first():null;
- const years=u.role==='super_admin'?await env.DB.prepare('SELECT y.year,y.status,y.created_at,y.published_at,CASE WHEN a.year IS NULL THEN 0 ELSE 1 END has_archive,a.archived_at,a.row_counts FROM financial_years y LEFT JOIN financial_year_archives a ON a.year=y.year ORDER BY y.year DESC').all():null;
+ const years=await env.DB.prepare('SELECT y.year,y.status,y.created_at,y.published_at,CASE WHEN a.year IS NULL THEN 0 ELSE 1 END has_archive,a.archived_at,a.row_counts FROM financial_years y LEFT JOIN financial_year_archives a ON a.year=y.year ORDER BY y.year DESC').all();
  const activeJob=u.role==='super_admin'?await env.DB.prepare("SELECT id,target_year,status,phase,progress,message,created_at,updated_at,error FROM financial_year_jobs WHERE status IN ('queued','running') ORDER BY created_at DESC LIMIT 1").first():null;
  return json({current_year:current,notice:yearNotice,needs_update:!!(yearNotice&&u.role!=='super_admin'&&ack?.notice_version!==yearNotice.version),lock_active:!!lockValue,years:years?.results||[],active_job:activeJob||null});
 }
@@ -728,6 +745,22 @@ if(url.pathname==='/api/financial-years/archive-items'&&request.method==='GET'){
  if(resource==='reimbursements'&&u.role==='member')rows=rows.filter(x=>x.requester_id===u.id);
  if(['transactions','contribution_periods','bank_accounts'].includes(resource)&&u.role==='member')rows=[];
  return json({year,resource,items:rows,users:decoded.data.users_snapshot||[]});
+}
+if(url.pathname==='/api/financial-years/archive-file'&&request.method==='GET'){
+ const year=Number(url.searchParams.get('year')),resource=String(url.searchParams.get('resource')||''),id=String(url.searchParams.get('id')||'');
+ if(!Number.isInteger(year)||!id||!['documents','transactions','contributions','reimbursements'].includes(resource))return json({message:'ข้อมูลไฟล์ย้อนหลังไม่ถูกต้อง'},400);
+ if(resource==='transactions'&&!['super_admin','president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูหลักฐานการเงินย้อนหลัง'},403);
+ const archive=await env.DB.prepare('SELECT archive_key,checksum FROM financial_year_archives WHERE year=?').bind(year).first();if(!archive)return json({message:'ไม่พบคลังข้อมูลปีที่เลือก'},404);
+ const decoded=await decodeYearArchive(env,archive.archive_key);if(!decoded||decoded.checksum!==archive.checksum)return json({message:'ตรวจสอบคลังข้อมูลไม่ผ่าน'},500);
+ const table=resource==='documents'?'documents':resource==='transactions'?'transactions':resource==='contributions'?'contribution_payments':'reimbursement_requests';
+ const row=(decoded.data.tables?.[table]||[]).find(x=>x.id===id);if(!row)return json({message:'ไม่พบรายการในคลังข้อมูล'},404);
+ if(resource==='documents'&&u.role==='member'&&row.uploaded_by!==u.id)return json({message:'ไม่มีสิทธิ์ดูไฟล์นี้'},403);
+ if(resource==='contributions'&&u.role==='member'&&row.user_id!==u.id)return json({message:'ไม่มีสิทธิ์ดูไฟล์นี้'},403);
+ if(resource==='reimbursements'&&u.role==='member'&&row.requester_id!==u.id)return json({message:'ไม่มีสิทธิ์ดูไฟล์นี้'},403);
+ const key=resource==='documents'?row.object_key:resource==='transactions'?row.proof_key:resource==='contributions'?row.proof_key:row.proof_key||row.payment_proof_key;
+ if(!key)return json({message:'รายการนี้ไม่มีไฟล์หลักฐาน'},404);
+ const object=await env.FILES.get(key);if(!object)return json({message:'ไม่พบไฟล์หลักฐานในคลังไฟล์'},404);
+ return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff','content-disposition':'inline'}});
 }
 if(url.pathname==='/api/financial-years/import'&&request.method==='POST'){
  const v=await request.json(),year=Number(v.year),resource=String(v.resource||''),recordId=String(v.record_id||'');
