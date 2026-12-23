@@ -213,7 +213,7 @@ async function renderReports(){
 }
 async function renderMembers(){
  const d=await api('/members'),isSuper=window.ssUser.role==='super_admin';
- const roleOptions=[['super_admin','ผู้ดูแลระบบสูงสุด'],['president','ประธานสาขา'],['vice_president','รองประธานสาขา'],['treasurer','เหรัญญิก'],['member','สมาชิกทั่วไป']];
+ const roleOptions=[['member','สมาชิกทั่วไป'],['president','ประธานสาขา'],['vice_president','รองประธานสาขา'],['treasurer','เหรัญญิก'],['super_admin','ผู้ดูแลระบบสูงสุด']];
  const optionHtml=roleOptions.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('');
  const rows=(d.items||[]).map(x=>'<tr><td>'+esc(x.student_id||'-')+'</td><td>'+esc(x.display_name)+'</td><td>'+esc(x.username)+'</td><td>'+esc(roleOptions.find(r=>r[0]===x.role)?.[1]||x.role)+'</td><td>'+esc(x.active?'ใช้งาน':'ปิดใช้งาน')+'</td><td>'+(isSuper?'<select class="field role-select" data-role-select="'+esc(x.id)+'">'+roleOptions.map(([v,l])=>'<option value="'+v+'" '+(x.role===v?'selected':'')+'>'+l+'</option>').join('')+'</select><input class="field" data-login-id="'+esc(x.id)+'" value="'+esc(x.role==='member'?(x.student_id||x.username):x.username)+'" aria-label="รหัสเข้าใช้งาน"><button class="action" data-role-save="'+esc(x.id)+'">บันทึกสิทธิ์และรหัสเข้าใช้</button>':'—')+'</td></tr>');
  page('สมาชิกและสิทธิ์','จัดการผู้ใช้งานและกำหนดสิทธิ์ 5 ระดับ',
