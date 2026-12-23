@@ -564,6 +564,22 @@ if(docMatch&&request.method==='GET'){
  const obj=await env.FILES.get(doc.object_key);if(!obj)return json({message:'ไม่พบไฟล์เอกสาร'},404);
  return new Response(obj.body,{headers:{'content-type':doc.content_type||'application/octet-stream','content-length':String(doc.size),'content-disposition':"inline; filename*=UTF-8''"+encodeURIComponent(doc.title),'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 }
+if(url.pathname==='/api/reports/detail'&&request.method==='GET'){
+ if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ส่งออกรายงาน'},403);
+ const year=Number(url.searchParams.get('year')||new Date().getFullYear());
+ if(!Number.isInteger(year)||year<2000||year>2100)return json({message:'ปีรายงานไม่ถูกต้อง'},400);
+ const start=String(year)+'-01-01',end=String(year+1)+'-01-01';
+ const [transactions,contributions,reimbursements,accounts]=await Promise.all([
+  env.DB.prepare("SELECT t.id,t.transaction_date,t.type,t.category,t.description,t.amount,t.created_at,a.bank_name,a.account_name,u.display_name created_by_name FROM transactions t JOIN bank_accounts a ON a.id=t.account_id LEFT JOIN users u ON u.id=t.created_by WHERE t.transaction_date>=? AND t.transaction_date<? ORDER BY t.transaction_date,t.created_at,t.id LIMIT 5000").bind(start,end).all(),
+  env.DB.prepare("SELECT cp.id,cp.amount,cp.status,cp.submitted_at,cp.reviewed_at,cp.review_note,p.title period_title,p.week_start,p.due_at,m.display_name member_name,m.student_id,rv.display_name reviewer_name FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users m ON m.id=cp.user_id LEFT JOIN users rv ON rv.id=cp.reviewed_by WHERE cp.submitted_at>=? AND cp.submitted_at<? ORDER BY cp.submitted_at,cp.id LIMIT 5000").bind(start,end).all(),
+  env.DB.prepare("SELECT r.id,r.purpose,r.amount,r.requested_date,r.status,r.created_at,r.paid_at,req.display_name requester_name,tre.display_name treasurer_name,pres.display_name president_name,payer.display_name paid_by_name FROM reimbursement_requests r JOIN users req ON req.id=r.requester_id LEFT JOIN users tre ON tre.id=r.treasurer_id LEFT JOIN users pres ON pres.id=r.president_id LEFT JOIN users payer ON payer.id=r.paid_by WHERE r.requested_date>=? AND r.requested_date<? ORDER BY r.requested_date,r.created_at,r.id LIMIT 3000").bind(start,end).all(),
+  env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose,a.opening_balance+COALESCE(SUM(CASE WHEN t.type IN ('income','contribution','transfer_in') THEN t.amount WHEN t.type IN ('expense','transfer_out') THEN -t.amount ELSE 0 END),0) balance FROM bank_accounts a LEFT JOIN transactions t ON t.account_id=a.id WHERE a.active=1 GROUP BY a.id ORDER BY a.created_at").all()
+ ]);
+ const totals=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE 0 END),0) income,COALESCE(SUM(CASE WHEN type='expense' THEN amount ELSE 0 END),0) expense,COALESCE(SUM(CASE WHEN type='contribution' THEN amount ELSE 0 END),0) contributions,COUNT(*) transaction_count FROM transactions WHERE transaction_date>=? AND transaction_date<?").bind(start,end).first();
+ const contributionTotals=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN status='approved' THEN amount ELSE 0 END),0) approved,COALESCE(SUM(CASE WHEN status='pending' THEN amount ELSE 0 END),0) pending,COALESCE(SUM(CASE WHEN status='rejected' THEN amount ELSE 0 END),0) rejected,COUNT(*) payment_count FROM contribution_payments WHERE submitted_at>=? AND submitted_at<?").bind(start,end).first();
+ const reimbursementTotals=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) paid,COALESCE(SUM(CASE WHEN status NOT IN ('paid','rejected') THEN amount ELSE 0 END),0) pending,COUNT(*) request_count FROM reimbursement_requests WHERE requested_date>=? AND requested_date<?").bind(start,end).first();
+ return json({year,totals:totals||{},contribution_totals:contributionTotals||{},reimbursement_totals:reimbursementTotals||{},transactions:transactions.results||[],contributions:contributions.results||[],reimbursements:reimbursements.results||[],accounts:accounts.results||[]});
+}
 if(url.pathname==='/api/reports'&&request.method==='GET'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูรายงาน'},403);
  const year=Number(url.searchParams.get('year')||new Date().getFullYear());if(!Number.isInteger(year)||year<2000||year>2100)return json({message:'ปีรายงานไม่ถูกต้อง'},400);
  const start=String(year)+'-01-01',end=String(year+1)+'-01-01';
@@ -600,6 +616,25 @@ if(url.pathname==='/api/settings/logo'&&request.method==='POST'){
  await env.DB.prepare("INSERT INTO settings(key,value) VALUES('logo_object_key',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','branding',JSON.stringify({object_key:key,content_type:file.type,size:file.size})).run();
  return json({ok:true});
+}
+if(url.pathname==='/api/branding/font'&&request.method==='GET'){
+ const setting=await env.DB.prepare("SELECT value FROM settings WHERE key='font_object_key'").first();
+ if(!setting?.value)return new Response('ยังไม่ได้อัปโหลดฟอนต์ TH Sarabun PSK',{status:404,headers:{'cache-control':'no-store','content-type':'text/plain; charset=utf-8'}});
+ const object=await env.FILES.get(setting.value);
+ if(!object)return new Response('ไม่พบไฟล์ฟอนต์',{status:404,headers:{'cache-control':'no-store','content-type':'text/plain; charset=utf-8'}});
+ return new Response(object.body,{headers:{'content-type':'font/ttf','cache-control':'private, no-store','x-content-type-options':'nosniff','content-disposition':'inline; filename="THSarabunPSK.ttf"'}});
+}
+if(url.pathname==='/api/settings/font'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์อัปโหลดฟอนต์'},403);
+ const form=await request.formData(),file=form.get('font');
+ if(!file||typeof file.stream!=='function'||file.size<10000||file.size>10*1024*1024||!String(file.name||'').toLowerCase().endsWith('.ttf'))return json({message:'กรุณาเลือกไฟล์ฟอนต์ TH Sarabun PSK นามสกุล .ttf ขนาด 10 KB ถึง 10 MB'},400);
+ const bytes=new Uint8Array(await file.slice(0,4).arrayBuffer()),signature=(bytes[0]===0&&bytes[1]===1&&bytes[2]===0&&bytes[3]===0)||String.fromCharCode(...bytes)==='true';
+ if(!signature)return json({message:'ไฟล์ที่เลือกไม่ใช่ฟอนต์ TrueType (.ttf) ที่ถูกต้อง'},400);
+ const key='branding/th-sarabun-psk.ttf';
+ await env.FILES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:'font/ttf',cacheControl:'no-cache'}});
+ await env.DB.prepare("INSERT INTO settings(key,value) VALUES('font_object_key',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','branding',JSON.stringify({font:'TH Sarabun PSK',object_key:key,size:file.size})).run();
+ return json({ok:true,font:'TH Sarabun PSK'});
 }
 if(url.pathname==='/api/settings/logo-scale'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์แก้ไขขนาดโลโก้'},403);
