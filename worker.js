@@ -127,7 +127,7 @@ function loginView(){
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]})}
 function notify(title,icon){if(window.Swal)Swal.fire({icon:icon||'success',title:title,confirmButtonColor:'#760d35'});else window.alert(title)}
 function page(title,subtitle,body){const area=document.getElementById('pageContent');area.innerHTML='<div style="margin:0 0 18px"><h2 style="margin:0;color:var(--wine)">'+esc(title)+'</h2><div class="muted">'+esc(subtitle||'')+'</div></div>'+body}
-function table(headers,rows,empty){return '<div class="table-wrap"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+(rows||[]).join('')+'</tbody></table></div>'}
+function table(headers,rows,empty){const safeHeaders=Array.isArray(headers)?headers:[];const safeRows=Array.isArray(rows)?rows:(typeof rows==='string'&&rows.trim()?[rows]:[]);const body=safeRows.length?safeRows.join(''):'<tr><td colspan="'+Math.max(1,safeHeaders.length)+'" class="muted" style="text-align:center;padding:18px">'+esc(empty||'ไม่มีข้อมูล')+'</td></tr>';return '<div class="table-wrap"><table><thead><tr>'+safeHeaders.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'}
 function closeSidebar(){
  const sidebar=document.getElementById('sidebar'),backdrop=document.getElementById('sidebarBackdrop'),hamb=document.getElementById('hamb');
  const wasOpen=!!(sidebar&&sidebar.classList.contains('open'));
