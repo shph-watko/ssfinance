@@ -363,8 +363,7 @@ async function showYearUpdateGate(state){
    return true;
   }catch(error){await Swal.fire({icon:'error',title:'ไม่สามารถอัปเดตระบบได้',text:error.message||'กรุณาติดต่อผู้ดูแลระบบ',confirmButtonColor:'#760d35',allowOutsideClick:false});return false}
  }
- const ok=window.confirm('แจ้งเตือนระบบ\nผู้ดูแลระบบเปลี่ยนปีการเงินเป็น พ.ศ. '+target+'\nหากคิดว่าเป็นข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบ และอย่าเพิ่งกดอัปเดตระบบ');
- if(!ok)return false;await api('/financial-years/update',{method:'POST',body:'{}'});window.alert('อัปเดตระบบเรียบร้อยแล้ว');return true;
+ window.alert('แจ้งเตือนระบบ\nผู้ดูแลระบบสูงสุดได้เปลี่ยนปีการเงินเป็น พ.ศ. '+target+' แล้ว\nหากเห็นว่าเป็นข้อผิดพลาด กรุณาติดต่อผู้ดูแลระบบ และโปรดอย่ากดอัปเดตระบบจนกว่าจะได้รับการยืนยัน');await api('/financial-years/update',{method:'POST',body:'{}'});window.alert('อัปเดตระบบเรียบร้อยแล้ว');return true;
 }
 async function showUserAnnouncements(){
  if(!window.Swal)return;
@@ -373,7 +372,7 @@ async function showUserAnnouncements(){
   const image=item.image_url?'<img src="'+esc(item.image_url)+'" alt="" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:12px;margin:8px auto">':'';
   const attachment=item.attachment_url?'<p><a href="'+esc(item.attachment_url)+'" target="_blank" rel="noopener">เปิดไฟล์แนบ: '+esc(item.attachment_name||'เอกสารแนบ')+'</a></p>':'';
   const body='<div style="text-align:left;white-space:pre-wrap;line-height:1.55">'+esc(item.body)+'</div>'+image+attachment;
-  const hasButton=!!item.button_label&&item.button_type!=='none'&&!!item.button_target;
+  const menuAccess={dashboard:['super_admin','president','vice_president','treasurer','member'],finance:['super_admin','treasurer','president'],contributions:['super_admin','treasurer','president','vice_president','member'],reimbursements:['super_admin','treasurer','president','vice_president','member'],projects:['super_admin','president','vice_president','treasurer','member'],documents:['super_admin','president','vice_president','treasurer'],reports:['super_admin','president','treasurer'],members:['super_admin','president','vice_president'],settings:['super_admin'],audit:['super_admin'],announcements:['super_admin']};const targetAllowed=item.button_type!=='internal'||(menuAccess[item.button_target]||[]).includes(window.ssUser?.role);const hasButton=!!item.button_label&&item.button_type!=='none'&&!!item.button_target&&targetAllowed;
   const response=await Swal.fire({title:esc(item.title),html:body,width:620,confirmButtonText:hasButton?esc(item.button_label):'รับทราบ',confirmButtonColor:'#760d35',showCancelButton:true,cancelButtonText:'ปิด',cancelButtonColor:'#777',imageUrl:null});
   await api('/announcements/'+encodeURIComponent(item.id)+'/read',{method:'POST',body:JSON.stringify({})}).catch(()=>{});
   if(response.isConfirmed&&hasButton){
@@ -383,6 +382,7 @@ async function showUserAnnouncements(){
  }
 }
 async function renderAnnouncements(){
+ if(!window.ssUser||window.ssUser.role!=='super_admin'){page('ไม่มีสิทธิ์เข้าถึง','เมนูนี้สำหรับผู้ดูแลระบบสูงสุดเท่านั้น','<section class="card empty">ไม่มีสิทธิ์จัดการประกาศ</section>');return}
  const d=await api('/announcements'),items=d.items||[];
  const rows=items.map(x=>'<article class="card" style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div><h3>'+esc(x.title)+'</h3><p>'+esc(x.body)+'</p>'+(x.image_url?'<img src="'+esc(x.image_url)+'" style="max-width:220px;max-height:140px;object-fit:contain;border-radius:10px">':'')+(x.attachment_url?'<p><a href="'+esc(x.attachment_url)+'" target="_blank" rel="noopener">ไฟล์แนบ: '+esc(x.attachment_name||'เปิดไฟล์')+'</a></p>':'')+'<small class="muted">เผยแพร่ '+esc(x.published_at||x.created_at)+'</small></div><button class="action" data-announcement-delete="'+esc(x.id)+'">ยกเลิกประกาศ</button></div></article>').join('');
  page('จัดการแจ้งเตือน','สร้างประกาศพร้อมรูปภาพ ไฟล์แนบ และปุ่มเชื่อมโยงเมนูหรือเว็บไซต์ภายนอก',
@@ -833,7 +833,7 @@ if(url.pathname==='/api/announcements'&&request.method==='DELETE'){
 }
 if(url.pathname==='/api/me')return json({user:{username:u.username,display_name:u.display_name,student_id:u.student_id||null,role:u.role,role_label:roleLabels[u.role]||u.role}});
 if(url.pathname==='/api/accounts'){
- const rows=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose,a.opening_balance+COALESCE(SUM(CASE WHEN t.type IN ('income','contribution','transfer_in') THEN t.amount WHEN t.type IN ('expense','transfer_out') THEN -t.amount ELSE 0 END),0) balance FROM bank_accounts a LEFT JOIN transactions t ON t.account_id=a.id WHERE a.active=1 GROUP BY a.id ORDER BY a.created_at").all();
+ const rows=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose,a.opening_balance+COALESCE(SUM(CASE WHEN t.type IN ('income','contribution','transfer_in') THEN t.amount WHEN t.type IN ('expense','transfer_out') THEN -t.amount ELSE 0 END),0) balance FROM bank_accounts a LEFT JOIN transactions t ON t.account_id=a.id AND t.transaction_date<? WHERE a.active=1 GROUP BY a.id ORDER BY a.created_at").bind(end).all();
  return json({items:rows.results||[]});
 }
 if(url.pathname==='/api/accounts'&&request.method==='POST'){
