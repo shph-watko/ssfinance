@@ -239,7 +239,7 @@ async function renderReports(){
    const balance=(data.accounts||[]).reduce((sum,x)=>sum+Number(x.balance||0),0);
    const logoUrl='/api/branding/logo?v='+Date.now();
    const doc='<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>รายงานการเงิน พ.ศ. '+yearBe+'</title><style>'+
-   '@font-face{font-family:"TH Sarabun PSK";src:url("'+fontUrl+'") format("truetype");font-style:normal;font-weight:100 900;font-display:block}'+
+   '@font-face{font-family:"TH Sarabun PSK";src:url("'+fontUrl+'") format("truetype");font-style:normal;font-weight:normal;font-display:block}'+
    '*{box-sizing:border-box}html,body{margin:0;padding:0;color:#171717;font-family:"TH Sarabun PSK",serif;font-size:16pt;line-height:1.22}'+
    '.letterhead{display:flex;align-items:center;gap:16px;border-bottom:3px double #333;padding:0 0 10px;margin-bottom:12px}.letterhead img{width:82px;height:82px;object-fit:contain}.org{flex:1;text-align:center}.org h1{font-size:24pt;margin:0;font-weight:700}.org p{font-size:16pt;margin:0}'+
    '.doc-title{text-align:center;margin:12px 0 16px}.doc-title h2{font-size:22pt;margin:0}.doc-title p{margin:0;font-size:17pt}.meta{display:flex;justify-content:space-between;font-size:14pt;margin:6px 0 12px}'+
