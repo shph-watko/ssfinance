@@ -520,7 +520,7 @@ if(url.pathname==='/api/projects'&&request.method==='POST'){
 }
 if(url.pathname==='/api/documents'&&request.method==='GET'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์เข้าถึงเอกสารส่วนกลาง'},403);
- const category=url.searchParams.get('category')||'',q=url.searchParams.get('q')||'',rows=await env.DB.prepare('SELECT d.*,u.display_name uploaded_by_name FROM documents d JOIN users u ON u.id=d.uploaded_by WHERE (?='' OR d.category=?) AND (?='' OR d.title LIKE ? OR d.category LIKE ?) ORDER BY d.created_at DESC LIMIT 500').bind(category,category,q,'%'+q+'%','%'+q+'%').all();return json({items:rows.results||[]});
+ const category=url.searchParams.get('category')||'',q=url.searchParams.get('q')||'',rows=await env.DB.prepare("SELECT d.*,u.display_name uploaded_by_name FROM documents d JOIN users u ON u.id=d.uploaded_by WHERE (?='' OR d.category=?) AND (?='' OR d.title LIKE ? OR d.category LIKE ?) ORDER BY d.created_at DESC LIMIT 500").bind(category,category,q,'%'+q+'%','%'+q+'%').all();return json({items:rows.results||[]});
 }
 if(url.pathname==='/api/documents'&&request.method==='POST'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์อัปโหลดเอกสารส่วนกลาง'},403);
