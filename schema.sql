@@ -75,3 +75,80 @@ CREATE INDEX IF NOT EXISTS idx_contribution_payments_period ON contribution_paym
 CREATE UNIQUE INDEX IF NOT EXISTS idx_contribution_week_start_unique ON contribution_periods(week_start);
 CREATE INDEX IF NOT EXISTS idx_reimbursements_status ON reimbursement_requests(status,created_at);
 CREATE INDEX IF NOT EXISTS idx_documents_category ON documents(category,created_at);
+
+-- Annual financial-year archives and controlled publication
+CREATE TABLE IF NOT EXISTS financial_years (
+ year INTEGER PRIMARY KEY,
+ status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('active','available','archived')),
+ created_by TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ published_at TEXT
+);
+CREATE TABLE IF NOT EXISTS financial_year_archives (
+ year INTEGER PRIMARY KEY,
+ archive_key TEXT NOT NULL,
+ checksum TEXT NOT NULL,
+ row_counts TEXT NOT NULL,
+ archived_by TEXT,
+ archived_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ format_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS financial_year_jobs (
+ id TEXT PRIMARY KEY,
+ source_year INTEGER NOT NULL,
+ target_year INTEGER NOT NULL,
+ job_type TEXT NOT NULL,
+ status TEXT NOT NULL,
+ phase TEXT NOT NULL,
+ progress INTEGER NOT NULL DEFAULT 0,
+ message TEXT NOT NULL,
+ actor_id TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ error TEXT
+);
+CREATE TABLE IF NOT EXISTS user_year_updates (
+ user_id TEXT PRIMARY KEY REFERENCES users(id),
+ notice_version TEXT NOT NULL,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS system_announcements (
+ id TEXT PRIMARY KEY,
+ title TEXT NOT NULL,
+ body TEXT NOT NULL,
+ button_label TEXT,
+ button_type TEXT,
+ button_target TEXT,
+ image_key TEXT,
+ image_type TEXT,
+ attachment_key TEXT,
+ attachment_name TEXT,
+ attachment_type TEXT,
+ active INTEGER NOT NULL DEFAULT 1,
+ created_by TEXT NOT NULL REFERENCES users(id),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ published_at TEXT
+);
+CREATE TABLE IF NOT EXISTS announcement_reads (
+ announcement_id TEXT NOT NULL REFERENCES system_announcements(id),
+ user_id TEXT NOT NULL REFERENCES users(id),
+ read_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(announcement_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS financial_year_imports (
+ id TEXT PRIMARY KEY,
+ source_year INTEGER NOT NULL,
+ target_year INTEGER NOT NULL,
+ resource TEXT NOT NULL,
+ source_record_id TEXT NOT NULL,
+ new_record_id TEXT,
+ imported_by TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(target_year,resource,source_record_id)
+);
+INSERT OR IGNORE INTO settings(key,value) VALUES
+ ('current_financial_year','2569'),('year_switch_lock',''),('year_notice','');
+INSERT OR IGNORE INTO financial_years(year,status,created_at) VALUES (2569,'active',CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_annual_archives_date ON financial_year_archives(archived_at);
+CREATE INDEX IF NOT EXISTS idx_announcement_active ON system_announcements(active,published_at);
+CREATE INDEX IF NOT EXISTS idx_financial_year_jobs_status ON financial_year_jobs(status,created_at);
