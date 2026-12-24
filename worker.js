@@ -1323,24 +1323,29 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
  const admin=['super_admin','president','vice_president','treasurer'].includes(u.role);
- const base="SELECT r.*,req.display_name requester_name,req.role requester_role,tre.display_name treasurer_name,vice.display_name vice_president_name,pres.display_name president_name,a.bank_name source_bank_name,a.purpose source_purpose,a.transfer_role FROM reimbursement_requests r JOIN users req ON req.id=r.requester_id LEFT JOIN users tre ON tre.id=r.treasurer_id LEFT JOIN users vice ON vice.id=r.vice_president_id LEFT JOIN users pres ON pres.id=r.president_id LEFT JOIN bank_accounts a ON a.id=r.source_account_id";
+ const base="SELECT r.*,req.display_name requester_name,req.role requester_role,tre.display_name treasurer_name,vice.display_name vice_president_name,pres.display_name president_name,a.bank_name source_bank_name,a.purpose source_purpose,a.transfer_role,(SELECT COALESCE(json_group_array(json_object('id',fa.id,'name',fa.file_name)),'[]') FROM file_attachments fa WHERE fa.entity_type='reimbursement' AND fa.entity_id=r.id AND fa.field='request_proof') request_attachments,(SELECT COALESCE(json_group_array(json_object('id',fa.id,'name',fa.file_name)),'[]') FROM file_attachments fa WHERE fa.entity_type='reimbursement' AND fa.entity_id=r.id AND fa.field='payment_proof') payment_attachments FROM reimbursement_requests r JOIN users req ON req.id=r.requester_id LEFT JOIN users tre ON tre.id=r.treasurer_id LEFT JOIN users vice ON vice.id=r.vice_president_id LEFT JOIN users pres ON pres.id=r.president_id LEFT JOIN bank_accounts a ON a.id=r.source_account_id";
  const sql=admin?base+" ORDER BY r.created_at DESC LIMIT 300":base+" WHERE r.requester_id=? ORDER BY r.created_at DESC";
  const rows=admin?await env.DB.prepare(sql).all():await env.DB.prepare(sql).bind(u.id).all();
  return json({items:rows.results||[]});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='POST'){
- const form=await request.formData(),purpose=String(form.get('purpose')||'').trim(),amount=Math.round(Number(form.get('amount'))*100),requestedDate=String(form.get('requested_date')||''),sourceAccountId=String(form.get('source_account_id')||''),file=form.get('proof');
- if(!purpose||!requestedDate||!sourceAccountId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาระบุวัตถุประสงค์ แหล่งเงิน จำนวนเงิน วันที่ และแนบเอกสารให้ครบถ้วน'},400);
+ const form=await request.formData(),purpose=String(form.get('purpose')||'').trim(),amount=Math.round(Number(form.get('amount'))*100),requestedDate=String(form.get('requested_date')||''),sourceAccountId=String(form.get('source_account_id')||''),files=form.getAll('proof').filter(file=>file&&typeof file.stream==='function'&&file.size>0);
+ if(!purpose||!requestedDate||!sourceAccountId||!Number.isSafeInteger(amount)||amount<=0||!files.length||files.length>10||files.some(file=>file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))||files.reduce((sum,file)=>sum+file.size,0)>40*1024*1024)return json({message:'กรุณาระบุข้อมูลให้ครบ และแนบเอกสาร 1–10 ไฟล์ ไฟล์ละไม่เกิน 10 MB รวมไม่เกิน 40 MB (JPG, PNG หรือ PDF)'},400);
  const source=await env.DB.prepare('SELECT id,bank_name,purpose,transfer_role FROM bank_accounts WHERE id=? AND active=1').bind(sourceAccountId).first();
  if(!source)return json({message:'ไม่พบแหล่งเงินหรือบัญชีที่เลือก'},404);
- const requiredRoles=['treasurer','vice_president','president'].filter(role=>role!==u.role);
- const firstStage=requiredRoles[0]||'treasurer',initialStatus='pending_'+firstStage;
- const id=crypto.randomUUID(),ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='reimbursements/'+new Date().getFullYear()+'/'+id+'/request.'+ext;
- await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
- await env.DB.prepare('INSERT INTO reimbursement_requests(id,requester_id,purpose,amount,requested_date,status,proof_key,source_account_id) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,purpose,amount,requestedDate,initialStatus,key,sourceAccountId).run();
- await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีคำขอเบิกจ่ายใหม่','มีคำขอเบิกจาก '+source.purpose+' ส่งให้กรรมการตรวจสอบตามลำดับ').run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','reimbursement',id,JSON.stringify({purpose,amount,source_account_id:sourceAccountId,source_purpose:source.purpose,transfer_role:source.transfer_role,initial_status:initialStatus})).run();
- return json({ok:true,id,status:initialStatus});
+ const requiredRoles=['treasurer','vice_president','president'].filter(role=>role!==u.role),firstStage=requiredRoles[0]||'treasurer',initialStatus='pending_'+firstStage,id=crypto.randomUUID(),uploaded=[],statements=[];
+ try{
+  for(let index=0;index<files.length;index++){
+   const file=files[index],ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='reimbursements/'+new Date().getFullYear()+'/'+id+'/request-'+(index+1)+'.'+ext;
+   await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});uploaded.push(key);
+   if(index===0)statements.push(env.DB.prepare('INSERT INTO reimbursement_requests(id,requester_id,purpose,amount,requested_date,status,proof_key,source_account_id) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,purpose,amount,requestedDate,initialStatus,key,sourceAccountId));
+   else statements.push(env.DB.prepare('INSERT INTO file_attachments(id,entity_type,entity_id,field,object_key,file_name,content_type,size) VALUES(?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'reimbursement',id,'request_proof',key,String(file.name||'เอกสารประกอบ').slice(0,180),file.type,file.size));
+  }
+  statements.push(env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีคำขอเบิกจ่ายใหม่','มีคำขอเบิกจาก '+source.purpose+' ส่งให้กรรมการตรวจสอบตามลำดับ'));
+  statements.push(env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','reimbursement',id,JSON.stringify({purpose,amount,source_account_id:sourceAccountId,source_purpose:source.purpose,transfer_role:source.transfer_role,initial_status:initialStatus,proof_count:files.length})));
+  await env.DB.batch(statements);
+  return json({ok:true,id,status:initialStatus,proof_count:files.length});
+ }catch(error){for(const key of uploaded)try{await env.FILES.delete(key)}catch(_){}throw error}
 }
 if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  const isForm=(request.headers.get('content-type')||'').includes('multipart/form-data'),form=isForm?await request.formData():null,v=isForm?Object.fromEntries(form.entries()):await request.json(),r=await env.DB.prepare('SELECT * FROM reimbursement_requests WHERE id=?').bind(v.request_id).first();
