@@ -1812,7 +1812,7 @@ if(url.pathname==='/api/contributions/remind'&&request.method==='POST'){
  const v=await request.json(),userId=String(v.user_id||'').trim()||null;
  if(!v.all&&!userId)return json({message:'กรุณาเลือกรายบุคคลหรือทวงสมาชิกที่ค้างชำระทั้งหมด'},400);
  if(v.all&&userId)return json({message:'กรุณาเลือกวิธีทวงเงินเพียงแบบเดียว'},400);
- if(userId){const target=await env.DB.prepare('SELECT id FROM users WHERE id=? AND active=1 AND role=\'member\'').bind(userId).first();if(!target)return json({message:'ไม่พบบัญชีสมาชิกที่ใช้งานอยู่'},404)}
+ if(userId){const target=await env.DB.prepare('SELECT id FROM users WHERE id=? AND active=1 AND role<>\'super_admin\'').bind(userId).first();if(!target)return json({message:'ไม่พบบัญชีสมาชิกที่ใช้งานอยู่'},404)}
  const result=await sendManualContributionReminder(env,userId,u.id);
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'remind','contribution_member',userId||'all',JSON.stringify({sent:result.sent,scope:userId?'individual':'all'})).run();
  return json({ok:true,...result});
