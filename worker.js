@@ -1096,8 +1096,16 @@ if(url.pathname==='/api/summary'){if(['member','vice_president'].includes(u.role
 
 if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบรายการการเงินได้'},403);
- const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,proof_key FROM transactions WHERE id=?').bind(id).first();
+ const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,type,description,proof_key FROM transactions WHERE id=?').bind(id).first();
  if(!row)return json({message:'ไม่พบรายการทางการเงิน'},404);
+ if(row.type==='contribution'&&String(row.description||'').startsWith('เงินสมทบสาขา ')){
+  const paymentId=String(row.description).slice('เงินสมทบสาขา '.length),payment=await env.DB.prepare('SELECT id,proof_key FROM contribution_payments WHERE id=?').bind(paymentId).first();
+  if(payment?.proof_key&&payment.proof_key!==row.proof_key)try{await env.FILES.delete(payment.proof_key)}catch(_){}
+  if(payment)await env.DB.batch([
+   env.DB.prepare("DELETE FROM audit_logs WHERE entity='contribution_payment' AND entity_id=?").bind(paymentId),
+   env.DB.prepare('DELETE FROM contribution_payments WHERE id=?').bind(paymentId)
+  ]);
+ }
  const linked=await env.DB.prepare("SELECT entity_id,details FROM audit_logs WHERE entity='reimbursement' AND action='pay'").all();
  const relatedRequests=[];
  for(const item of linked.results||[]){try{const details=JSON.parse(item.details||'{}');if(details.transaction_id===id)relatedRequests.push(item.entity_id)}catch(_){}}
