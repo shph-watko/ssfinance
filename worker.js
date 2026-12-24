@@ -1822,10 +1822,16 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  if((reviewed.meta?.changes||0)!==1)return json({message:'รายการนี้ได้รับการตรวจสอบไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(p.period_id).first();
  const member=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(p.user_id).first();
- let debt=null;
+ let debt=null,creditAccount=null,creditBalance=null;
  if(v.status==='approved'){
-  const account=await env.DB.prepare("SELECT id,bank_name,purpose FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
-  if(account)await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,isoBangkokDay(),u.id,p.proof_key).run();
+  const account=await env.DB.prepare("SELECT id,bank_name,purpose,opening_balance FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
+  creditAccount=account||null;
+  if(account){
+   await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,isoBangkokDay(),u.id,p.proof_key).run();
+   const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543))),cutoff=String(activeYear-543+1)+'-01-01';
+   const balanceRow=await env.DB.prepare("SELECT ?+COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) balance FROM transactions WHERE account_id=? AND transaction_date<?").bind(account.opening_balance||0,account.id,cutoff).first();
+   creditBalance=balanceRow?.balance??null;
+  }
   const payments=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(p.period_id,p.user_id).all();
   debt=await ensureContributionSettledAt(env,period,p.user_id,payments.results||[],isoBangkokDay());
   const body=debt.totalDue===0?'เหรัญญิกยืนยันว่าได้รับเงินสมทบและค่าปรับครบแล้ว ระบบหยุดคิดค่าปรับสำหรับรอบนี้':'ระบบยืนยันยอดที่ตรวจสอบแล้ว '+chatAmount(p.amount)+' ยังคงมียอดค้าง '+chatAmount(debt.totalDue)+' (ค่าปรับสะสม '+chatAmount(debt.feeDue)+') และจะคิดค่าปรับเพิ่มวันละ 5 บาทจนกว่าจะได้รับครบ';
@@ -1834,7 +1840,7 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'หลักฐานเงินสมทบต้องแก้ไข','เหรัญญิกไม่อนุมัติหลักฐานเงินสมทบ'+(v.note?' เนื่องจาก: '+String(v.note).trim():'' )+' กรุณาตรวจสอบและส่งหลักฐานใหม่').run();
  }
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status,note:String(v.note||''),user_id:p.user_id,amount:p.amount,remaining_due:debt?.totalDue??null,fee_due:debt?.feeDue??null,settled:debt?.settled??false})).run();
- emitFinanceCard(env,ctx,v.status==='approved'?'เหรัญญิกยืนยันเงินสมทบ':'เหรัญญิกตีกลับหลักฐานเงินสมทบ',period?.title||'เงินสมทบสาขา',[{label:'สมาชิก',value:member?.display_name||member?.username||'สมาชิก'},{label:'ยอดที่ตรวจสอบ',value:chatAmount(p.amount)},{label:'ผู้ตรวจสอบ',value:u.display_name||u.username||'เหรัญญิก'},{label:'ผลการตรวจสอบ',value:v.status==='approved'?'ยืนยันแล้ว':'ไม่อนุมัติ'},{label:'เหตุผล',value:v.status==='rejected'?(String(v.note||'ไม่ระบุเหตุผล')):'-'},{label:'ยอดคงเหลือหลังตรวจสอบ',value:debt?chatAmount(debt.totalDue):'-'},{label:'ค่าปรับสะสม',value:debt?chatAmount(debt.feeDue):'-'},{label:'การคิดค่าปรับ',value:debt?.settled?'หยุดคิดแล้ว':'คิดเพิ่มวันละ 5 บาทจนกว่าจะชำระครบ'}],v.status==='approved'?'#188038':'#d93025');
+ emitFinanceCard(env,ctx,v.status==='approved'?'เหรัญญิกยืนยันเงินสมทบ':'เหรัญญิกตีกลับหลักฐานเงินสมทบ',period?.title||'เงินสมทบสาขา',[{label:'สมาชิก',value:member?.display_name||member?.username||'สมาชิก'},{label:'ยอดที่ตรวจสอบ',value:chatAmount(p.amount)},{label:'บัญชีรับเงิน',value:creditAccount?creditAccount.bank_name+' — '+creditAccount.purpose:'ไม่พบบัญชีรับเงิน'},{label:'ผู้ตรวจสอบ',value:u.display_name||u.username||'เหรัญญิก'},{label:'ผลการตรวจสอบ',value:v.status==='approved'?'ยืนยันแล้ว':'ไม่อนุมัติ'},{label:'เหตุผล',value:v.status==='rejected'?(String(v.note||'ไม่ระบุเหตุผล')):'-'},{label:'ยอดคงเหลือบัญชีหลังรับเงิน',value:creditBalance===null?'-':chatAmount(creditBalance)},{label:'ยอดคงเหลือสมาชิก',value:debt?chatAmount(debt.totalDue):'-'},{label:'ค่าปรับสะสม',value:debt?chatAmount(debt.feeDue):'-'},{label:'การคิดค่าปรับ',value:debt?.settled?'หยุดคิดแล้ว':'คิดเพิ่มวันละ 5 บาทจนกว่าจะชำระครบ'}],v.status==='approved'?'#188038':'#d93025');
  return json({ok:true,settled:!!debt?.settled,remaining_due:debt?.totalDue??null});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
