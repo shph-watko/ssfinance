@@ -712,7 +712,7 @@ function archiveStatusLabel(resource,value){
  return map[key]||key.replace(/_/g,' ');
 }
 function archiveTypeLabel(value){
- const labels={income:'รายรับ',expense:'รายจ่าย',contribution:'เงินสมทบ',transfer_in:'เงินโอนเข้า',transfer_out:'เงินโอนออก',approved:'อนุมัติแล้ว',rejected:'ไม่อนุมัติ',pay:'บันทึกการจ่ายเงิน'};
+ const labels={income:'รายรับ',expense:'รายจ่าย',contribution:'เงินสมทบ',transfer_in:'เงินโอนเข้า',transfer_out:'เงินโอนออก',approved:'อนุมัติแล้ว',approve:'อนุมัติ',rejected:'ไม่อนุมัติ',reject:'ไม่อนุมัติ',pay:'บันทึกการจ่ายเงิน',approved_to_pay:'อนุมัติครบแล้ว รอโอนเงิน'};
  return labels[String(value||'')]||String(value||'-').replace(/_/g,' ');
 }
 function archiveStageLabel(value){
