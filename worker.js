@@ -1857,7 +1857,7 @@ if(url.pathname==='/api/reimbursements'&&request.method==='POST'){
 if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  const isForm=(request.headers.get('content-type')||'').includes('multipart/form-data'),form=isForm?await request.formData():null,v=isForm?Object.fromEntries(form.entries()):await request.json(),r=await env.DB.prepare('SELECT * FROM reimbursement_requests WHERE id=?').bind(v.request_id).first();
  if(!r)return json({message:'ไม่พบคำขอเบิกจ่าย'},404);
- const requester=await env.DB.prepare('SELECT id,role FROM users WHERE id=?').bind(r.requester_id).first();
+ const requester=await env.DB.prepare('SELECT id,role,display_name,username FROM users WHERE id=?').bind(r.requester_id).first();
  if(!requester)return json({message:'ไม่พบข้อมูลผู้ขอเบิก'},404);
  const requiredRoles=['treasurer','vice_president','president'].filter(role=>role!==requester.role);
  const fieldMap={treasurer:{id:'treasurer_id',at:'treasurer_at'},vice_president:{id:'vice_president_id',at:'vice_president_at'},president:{id:'president_id',at:'president_at'}};
@@ -1913,6 +1913,7 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
     env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'ผลการดำเนินการเบิกจ่าย','คำขอเบิกของท่านได้รับการโอนเงินจาก '+account.purpose+' เรียบร้อยแล้ว')
    ]);
    if((batch[1]?.meta?.changes||0)!==1)throw new Error('Payout status update was not applied');
+   emitFinanceCard(env,ctx,'บันทึกการโอนเงินสำเร็จ',r.purpose,[{label:'ผู้โอน',value:u.display_name||u.username},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'แหล่งเงิน',value:account.bank_name+' — '+account.purpose},{label:'ผู้อนุมัติ',value:requiredRoles.map(role=>({treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[role]+': '+(r[fieldMap[role].id]||'ไม่ระบุ')).join(' · ')},{label:'หลักฐานการโอน',value:files.length+' ไฟล์'}],'#188038');
    return json({ok:true,status:'paid',proof_count:files.length});
   }catch(error){
    for(const fileKey of uploaded)try{await env.FILES.delete(fileKey)}catch(_){}
@@ -1922,7 +1923,8 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  }else return json({message:'ไม่รู้จักคำสั่ง'},400);
  await env.DB.prepare('INSERT INTO reimbursement_approvals(id,request_id,actor_id,stage,decision,note) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),r.id,u.id,stage,v.action,String(v.note||'')).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.action,'reimbursement',r.id,JSON.stringify({from:stage,to:next,requester_id:r.requester_id,requester_role:requester.role,treasurer_id:r.treasurer_id,vice_president_id:r.vice_president_id,president_id:r.president_id})).run();
- await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่ายของท่านเปลี่ยนสถานะเป็น '+next).run();
+ await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่ายของท่านเปลี่ยนสถานะเป็น '+next+(v.note?' เหตุผล: '+String(v.note):'')).run();
+ emitFinanceCard(env,ctx,v.action==='approve'?'คำขอเบิกจ่ายได้รับการอนุมัติ':'คำขอเบิกจ่ายถูกตีกลับ',r.purpose,[{label:'ผู้ขอเบิก',value:requester.display_name||requester.username||r.requester_id},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ขั้นตอน',value:stage},{label:'ผลการดำเนินการ',value:v.action==='approve'?'อนุมัติแล้ว':'ไม่อนุมัติ'},{label:'สถานะถัดไป',value:next},{label:'เหตุผล',value:v.action==='reject'?(String(v.note||'ไม่ระบุเหตุผล')):'-'}],v.action==='approve'?'#188038':'#d93025');
  return json({ok:true,status:next});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
