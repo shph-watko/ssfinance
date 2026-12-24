@@ -222,7 +222,7 @@ function closeSidebar(){
 }
 function wireNavigation(){
  const role=(window.ssUser&&window.ssUser.role)||'member';
- const access={dashboard:['super_admin','president','vice_president','treasurer','member'],finance:['super_admin','treasurer','president'],contributions:['super_admin','treasurer','president','vice_president','member'],reimbursements:['super_admin','treasurer','president','vice_president','member'],projects:['super_admin','president','vice_president','treasurer','member'],documents:['super_admin','president','vice_president','treasurer'],reports:['super_admin','president','treasurer'],members:['super_admin','president','vice_president'],settings:['super_admin'],audit:['super_admin'],announcements:['super_admin']}
+ const access={dashboard:['super_admin','president','vice_president','treasurer','member'],finance:['super_admin','treasurer','president'],contributions:['super_admin','treasurer','president','vice_president','member'],reimbursements:['super_admin','treasurer','president','vice_president','member'],projects:['super_admin','president','vice_president','treasurer','member'],documents:['super_admin','president','vice_president','treasurer'],reports:['super_admin','president','treasurer'],members:['super_admin','president','vice_president'],settings:['super_admin'],audit:['super_admin'],announcements:['super_admin'],'google-chat-members':['super_admin'],'google-chat-send':['super_admin']}
  document.querySelectorAll('[data-view]').forEach(function(b){const allowed=(access[b.dataset.view]||[]).includes(role);b.hidden=!allowed;b.onclick=function(){if(allowed){closeSidebar();loadView(b.dataset.view)}}});
  const logout=document.getElementById('logout');
  if(logout)logout.onclick=async function(){
@@ -243,8 +243,8 @@ function wireNavigation(){
 }
 async function loadView(view){
  closeSidebar();
- const viewTitles={dashboard:'หน้าแรก (Dashboard)',finance:'การเงิน',contributions:'เงินสมทบสาขา',reimbursements:'เบิกจ่าย / ขออนุมัติ',projects:'โครงการและกิจกรรม',documents:'เอกสารและไฟล์',reports:'รายงาน',members:'สมาชิกและสิทธิ์',settings:'ตั้งค่าระบบ',audit:'ประวัติการดำเนินการ',announcements:'จัดการแจ้งเตือน'};
- const viewIcons={dashboard:'fa-house',finance:'fa-wallet',contributions:'fa-hand-holding-dollar',reimbursements:'fa-file-invoice-dollar',projects:'fa-diagram-project',documents:'fa-folder-open',reports:'fa-chart-column',members:'fa-users',settings:'fa-gear',audit:'fa-clock-rotate-left',announcements:'fa-bell'};
+ const viewTitles={dashboard:'หน้าแรก (Dashboard)',finance:'การเงิน',contributions:'เงินสมทบสาขา',reimbursements:'เบิกจ่าย / ขออนุมัติ',projects:'โครงการและกิจกรรม',documents:'เอกสารและไฟล์',reports:'รายงาน',members:'สมาชิกและสิทธิ์',settings:'ตั้งค่าระบบ',audit:'ประวัติการดำเนินการ',announcements:'จัดการแจ้งเตือน','google-chat-members':'สมาชิก Google Chat','google-chat-send':'ส่งการแจ้งเตือน Google Chat'};
+ const viewIcons={dashboard:'fa-house',finance:'fa-wallet',contributions:'fa-hand-holding-dollar',reimbursements:'fa-file-invoice-dollar',projects:'fa-diagram-project',documents:'fa-folder-open',reports:'fa-chart-column',members:'fa-users',settings:'fa-gear',audit:'fa-clock-rotate-left',announcements:'fa-bell','google-chat-members':'fa-users','google-chat-send':'fa-paper-plane'};
  const heading=document.querySelector('.topbar h1');if(heading)heading.innerHTML='<i class="fa-solid '+(viewIcons[view]||'fa-house')+'" style="color:var(--wine)"></i> '+(viewTitles[view]||'ระบบสาขาสังคม');
  document.querySelectorAll('[data-view]').forEach(function(b){b.classList.toggle('active',b.dataset.view===view)});
  const area=document.getElementById('pageContent');if(!area)return;
@@ -261,6 +261,8 @@ async function loadView(view){
   if(view==='settings')return await renderSettings();
   if(view==='audit')return await renderAudit();
   if(view==='announcements')return await renderAnnouncements();
+  if(view==='google-chat-members')return await renderGoogleChatMembers();
+  if(view==='google-chat-send')return await renderGoogleChatSend();
  }catch(e){console.error('[SSFinance] loadView failed',view,e);page('ไม่สามารถเปิดหน้านี้ได้','เกิดข้อผิดพลาดในการโหลดข้อมูล','<div class="card empty"><div>'+esc(e?.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้')+'</div><button class="primary" id="retry" style="max-width:160px;margin:12px auto">ลองอีกครั้ง</button></div>');const r=document.getElementById('retry');if(r)r.onclick=function(){loadView(view)}}
 }
 function drawDashboardChart(s){const canvas=document.getElementById('flowChart');if(!canvas||!window.Chart)return;if(chart){chart.destroy();chart=null}chart=new Chart(canvas,{type:'bar',data:{labels:['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'],datasets:[{label:'รายรับ',data:s.monthlyIncome,backgroundColor:'#6fae88',borderRadius:5},{label:'รายจ่าย',data:s.monthlyExpense,backgroundColor:'#d95b7e',borderRadius:5}]},options:{responsive:true,plugins:{legend:{position:'top'}},scales:{y:{beginAtZero:true,suggestedMax:Math.max(1,...s.monthlyIncome,...s.monthlyExpense)}}}})}
@@ -841,6 +843,115 @@ function archiveAuditDetails(item,users,accounts){
  }
  return parts.join(' • ')||'ปรับปรุงข้อมูลเรียบร้อยแล้ว';
 }
+async function renderGoogleChatMembers(){
+ if(!window.ssUser||window.ssUser.role!=='super_admin'){page('ไม่มีสิทธิ์เข้าถึง','เมนูนี้สำหรับผู้ดูแลระบบสูงสุดเท่านั้น','<section class="card empty">ไม่มีสิทธิ์ดูสมาชิก Google Chat</section>');return}
+ let result;
+ try{result=await api('/google-chat/members')}
+ catch(error){page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance','<section class="card"><div class="empty">'+esc(error.message||'ไม่สามารถอ่านสมาชิก Google Chat ได้')+'</div><button class="action" id="retryGoogleMembers">ลองอีกครั้ง</button></section>');document.getElementById('retryGoogleMembers').onclick=()=>loadView('google-chat-members');return}
+ const members=result.members||[];
+ const statusLabel=state=>state==='JOINED'?'เข้าร่วมห้องแล้ว':state==='INVITED'?'รอตอบรับคำเชิญ':state||'ไม่ทราบสถานะ';
+ const rows=members.map(member=>{
+  const avatar=String(member.avatar_url||'').startsWith('https://')?'<img src="'+esc(member.avatar_url)+'" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover" onerror="this.style.display=\'none\'">':'<span class="avatar" style="width:44px;height:44px;display:grid;place-items:center">'+esc((member.display_name||'G').trim().slice(0,1))+'</span>';
+  return '<div class="bank" style="align-items:center;gap:14px"><div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">'+avatar+'<div style="min-width:0"><b>'+esc(member.display_name||'ผู้ใช้ Google Chat')+'</b><small>'+esc(member.email||'Google ไม่เปิดเผยอีเมลของสมาชิกนี้')+'</small><small>'+esc(statusLabel(member.state))+'</small></div></div><span class="muted">'+(member.role==='ROLE_MANAGER'?'ผู้จัดการห้อง':'สมาชิก')+'</span></div>'
+ }).join('');
+ page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance',
+ '<section class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h3>สมาชิกในห้อง ('+members.length+' คน)</h3></div><button class="primary" id="inviteGoogleMember"><i class="fa-solid fa-user-plus"></i> เชิญ</button></div><div style="margin-top:14px">'+(rows||'<div class="empty">ยังไม่มีสมาชิกที่แสดงได้</div>')+'</div></section>');
+ document.getElementById('inviteGoogleMember').onclick=async()=>{
+  const answer=window.Swal?await Swal.fire({title:'เชิญสมาชิก Google Chat',input:'email',inputLabel:'อีเมลบัญชีภายในองค์กร Google Workspace',inputPlaceholder:'name@officialwebapp.online',showCancelButton:true,confirmButtonText:'ส่งคำเชิญ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35',inputValidator:value=>!value?'กรุณาระบุอีเมล':undefined}):{isConfirmed:!!window.prompt('อีเมลบัญชีภายในองค์กร Google Workspace') ,value:window.prompt('อีเมลบัญชีภายในองค์กร Google Workspace')};
+  if(!answer.isConfirmed)return;
+  const email=String(answer.value||'').trim();
+  try{const sent=await api('/google-chat/members',{method:'POST',body:JSON.stringify({email})});notify(sent.message||'ส่งคำเชิญแล้ว');await renderGoogleChatMembers()}
+  catch(error){notify(error.message||'ส่งคำเชิญไม่สำเร็จ','error')}
+ };
+}
+async function renderGoogleChatSend(){
+ if(!window.ssUser||window.ssUser.role!=='super_admin'){page('ไม่มีสิทธิ์เข้าถึง','เมนูนี้สำหรับผู้ดูแลระบบสูงสุดเท่านั้น','<section class="card empty">ไม่มีสิทธิ์ส่งการแจ้งเตือน Google Chat</section>');return}
+ page('ส่งการแจ้งเตือน Google Chat','เขียนข้อความหรือสร้าง Card พร้อมพรีวิวก่อนส่ง',
+ '<section class="card"><div class="form-grid"><div><label>รูปแบบการส่ง</label><select class="field" id="gcMode"><option value="text">ข้อความธรรมดา</option><option value="card">Card</option></select></div></div><div id="gcTextPanel" style="margin-top:16px"><h3>ข้อความ</h3><div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="action" data-gc-editor="text" data-gc-command="bold"><b>B</b></button><button type="button" class="action" data-gc-editor="text" data-gc-command="italic"><i>I</i></button><button type="button" class="action" data-gc-editor="text" data-gc-command="strikeThrough"><s>S</s></button><button type="button" class="action" data-gc-editor="text" data-gc-command="underline" disabled title="Google Chat ไม่รองรับขีดเส้นใต้ในข้อความธรรมดา">U</button></div><div id="gcTextEditor" contenteditable="true" role="textbox" aria-multiline="true" class="field" style="min-height:170px;white-space:pre-wrap;overflow:auto" data-placeholder="พิมพ์ข้อความที่ต้องการส่ง"></div><label style="margin-top:14px;display:block">แนบไฟล์ รูปภาพ หรือวิดีโอ (เลือกได้หลายไฟล์)</label><input type="file" class="field" id="gcAttachments" multiple accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv"><div id="gcFilePreview" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:8px;margin-top:12px"></div></div><div id="gcCardPanel" class="hidden" style="margin-top:16px"><h3>ออกแบบ Card</h3><label>หัวข้อ Card</label><input class="field" id="gcCardTitle" maxlength="200" placeholder="หัวข้อแจ้งเตือน"><label>คำอธิบาย</label><input class="field" id="gcCardSubtitle" maxlength="200" placeholder="ข้อความรอง"><label>หัวข้อส่วนเนื้อหา</label><input class="field" id="gcCardSection" maxlength="200" placeholder="รายละเอียด"><label>URL รูปภาพส่วนหัว (HTTPS)</label><input class="field" id="gcCardImage" type="url" placeholder="https://..."><label>เนื้อหา Card</label><div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button type="button" class="action" data-gc-editor="card" data-gc-command="bold"><b>B</b></button><button type="button" class="action" data-gc-editor="card" data-gc-command="italic"><i>I</i></button><button type="button" class="action" data-gc-editor="card" data-gc-command="underline"><u>U</u></button><label style="display:flex;align-items:center;gap:5px" class="action">สีตัวอักษร <input type="color" id="gcCardColor" value="#202124" style="width:30px;height:26px;padding:0;border:0"></label></div><div id="gcCardEditor" contenteditable="true" class="field" style="min-height:150px;white-space:pre-wrap;overflow:auto" data-placeholder="พิมพ์รายละเอียดใน Card"></div><label>ข้อความบนปุ่ม (ไม่บังคับ)</label><input class="field" id="gcCardButtonText" maxlength="40" placeholder="เช่น เปิดดูรายละเอียด"><label>ลิงก์ของปุ่ม (HTTPS/HTTP)</label><input class="field" id="gcCardButtonUrl" type="url" placeholder="https://..."></div><section style="margin-top:18px"><h3>พรีวิวก่อนส่ง</h3><div id="gcPreview" style="border:1px solid var(--line);border-radius:14px;padding:18px;min-height:110px;background:var(--panel)"><div class="muted">ยังไม่มีข้อความสำหรับพรีวิว</div></div></section><div style="display:flex;justify-content:flex-end;margin-top:18px"><button class="primary" id="gcSendButton"><i class="fa-solid fa-paper-plane"></i> ส่งไปยัง Google Chat</button></div></section>');
+ const mode=document.getElementById('gcMode'),textPanel=document.getElementById('gcTextPanel'),cardPanel=document.getElementById('gcCardPanel'),preview=document.getElementById('gcPreview');
+ const textEditor=document.getElementById('gcTextEditor'),cardEditor=document.getElementById('gcCardEditor'),fileInput=document.getElementById('gcAttachments'),filePreview=document.getElementById('gcFilePreview');
+ let selectedFiles=[],objectUrls=[];
+ const clearObjectUrls=()=>{objectUrls.forEach(url=>URL.revokeObjectURL(url));objectUrls=[]};
+ const cleanPreviewHtml=value=>{
+  const doc=new DOMParser().parseFromString(String(value||''),'text/html');
+  doc.querySelectorAll('script,style,iframe,object,embed,img,video,audio').forEach(node=>node.remove());
+  doc.body.querySelectorAll('*').forEach(node=>{
+   const tag=node.tagName.toLowerCase();
+   if(!['B','STRONG','I','EM','U','S','DEL','BR','P','DIV','UL','OL','LI','A','FONT'].includes(tag)){
+    node.replaceWith(doc.createTextNode(node.textContent||''));return;
+   }
+   [...node.attributes].forEach(attr=>{
+    const keep=tag==='A'&&attr.name==='href'&&/^https:\/\//i.test(attr.value) || tag==='FONT'&&attr.name==='color'&&/^#[0-9a-f]{3,8}$/i.test(attr.value);
+    if(!keep)node.removeAttribute(attr.name);
+   });
+  });
+  return doc.body.innerHTML;
+ };
+ const renderPreview=()=>{
+  if(mode.value==='text'){
+   const html=cleanPreviewHtml(textEditor.innerHTML);
+   preview.innerHTML=html.trim()?'<div style="white-space:normal">'+html+'</div>':'<div class="muted">ยังไม่มีข้อความสำหรับพรีวิว</div>';
+  }else{
+   const title=document.getElementById('gcCardTitle').value.trim(),subtitle=document.getElementById('gcCardSubtitle').value.trim(),section=document.getElementById('gcCardSection').value.trim(),imageUrl=document.getElementById('gcCardImage').value.trim(),body=cleanPreviewHtml(cardEditor.innerHTML),buttonText=document.getElementById('gcCardButtonText').value.trim(),buttonUrl=document.getElementById('gcCardButtonUrl').value.trim();
+   preview.innerHTML='<div style="max-width:520px;margin:auto;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)">'+(imageUrl&&/^https:\/\//i.test(imageUrl)?'<img src="'+esc(imageUrl)+'" alt="" style="width:100%;max-height:180px;object-fit:cover">':'')+'<div style="padding:16px"><h3 style="margin:0 0 4px">'+esc(title||'หัวข้อ Card')+'</h3><div class="muted">'+esc(subtitle)+'</div>'+(section?'<h4>'+esc(section)+'</h4>':'')+'<div>'+body+'</div>'+(buttonText&&buttonUrl?'<div style="margin-top:12px"><span class="badge">'+esc(buttonText)+'</span></div>':'')+'</div></div>';
+  }
+ };
+ mode.onchange=()=>{textPanel.classList.toggle('hidden',mode.value!=='text');cardPanel.classList.toggle('hidden',mode.value!=='card');renderPreview()};
+ document.querySelectorAll('[data-gc-editor][data-gc-command]').forEach(button=>button.onclick=()=>{
+  const editor=button.dataset.gcEditor==='card'?cardEditor:textEditor;
+  editor.focus();
+  document.execCommand(button.dataset.gcCommand,false,null);
+  renderPreview();
+ });
+ const color=document.getElementById('gcCardColor');
+ color.oninput=()=>{cardEditor.focus();document.execCommand('foreColor',false,color.value);renderPreview()};
+ [textEditor,cardEditor].forEach(editor=>editor.addEventListener('input',renderPreview));
+ ['gcCardTitle','gcCardSubtitle','gcCardSection','gcCardImage','gcCardButtonText','gcCardButtonUrl'].forEach(id=>document.getElementById(id).addEventListener('input',renderPreview));
+ const renderFiles=()=>{
+  clearObjectUrls();
+  filePreview.innerHTML=selectedFiles.map((file,index)=>{
+   const url=URL.createObjectURL(file);objectUrls.push(url);
+   const previewNode=file.type.startsWith('image/')?'<img src="'+url+'" alt="" style="width:100%;height:86px;object-fit:cover;border-radius:8px">':file.type.startsWith('video/')?'<video src="'+url+'" controls style="width:100%;height:86px;object-fit:cover"></video>':'<div style="height:86px;display:grid;place-items:center;background:var(--line);border-radius:8px"><i class="fa-solid fa-file-lines fa-2x"></i></div>';
+   return '<div style="border:1px solid var(--line);border-radius:10px;padding:8px;min-width:0">'+previewNode+'<div style="font-size:12px;overflow-wrap:anywhere;margin-top:5px">'+esc(file.name)+'</div><small class="muted">'+(file.size/1048576).toFixed(2)+' MB</small><button type="button" class="action" data-remove-gc-file="'+index+'" style="width:100%;margin-top:5px">นำออก</button></div>';
+  }).join('');
+  filePreview.querySelectorAll('[data-remove-gc-file]').forEach(button=>button.onclick=()=>{
+   selectedFiles.splice(Number(button.dataset.removeGcFile),1);
+   const transfer=new DataTransfer();selectedFiles.forEach(file=>transfer.items.add(file));fileInput.files=transfer.files;renderFiles();
+  });
+ };
+ fileInput.onchange=()=>{
+  const files=[...fileInput.files];
+  if(files.length>8||files.some(file=>file.size>20*1024*1024)||files.reduce((sum,file)=>sum+file.size,0)>75*1024*1024){notify('เลือกได้ไม่เกิน 8 ไฟล์ ไฟล์ละ 20 MB และรวมไม่เกิน 75 MB','error');fileInput.value='';selectedFiles=[];renderFiles();return}
+  selectedFiles=files;renderFiles();
+ };
+ const send=document.getElementById('gcSendButton');
+ send.onclick=async()=>{
+  const form=new FormData();form.append('mode',mode.value);
+  if(mode.value==='text')form.append('body_html',textEditor.innerHTML);
+  else{
+   form.append('card_title',document.getElementById('gcCardTitle').value);
+   form.append('card_subtitle',document.getElementById('gcCardSubtitle').value);
+   form.append('card_section_header',document.getElementById('gcCardSection').value);
+   form.append('card_body_html',cardEditor.innerHTML);
+   form.append('card_image_url',document.getElementById('gcCardImage').value);
+   form.append('card_button_text',document.getElementById('gcCardButtonText').value);
+   form.append('card_button_url',document.getElementById('gcCardButtonUrl').value);
+  }
+  if(mode.value==='text')selectedFiles.forEach(file=>form.append('attachments',file,file.name));
+  send.disabled=true;send.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> กำลังส่ง';
+  try{
+   const response=await fetch('/api/google-chat/send',{method:'POST',credentials:'include',cache:'no-store',body:form});
+   const result=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(result.message||'ส่ง Google Chat ไม่สำเร็จ');
+   notify(result.message||'ส่งข้อความไปยัง Google Chat แล้ว');
+   if(mode.value==='text'){textEditor.innerHTML='';selectedFiles=[];fileInput.value='';renderFiles()}
+   else{document.getElementById('gcCardTitle').value='';document.getElementById('gcCardSubtitle').value='';document.getElementById('gcCardSection').value='';document.getElementById('gcCardImage').value='';document.getElementById('gcCardButtonText').value='';document.getElementById('gcCardButtonUrl').value='';cardEditor.innerHTML=''}
+   renderPreview();
+  }catch(error){notify(error.message||'ส่ง Google Chat ไม่สำเร็จ','error')}
+  finally{send.disabled=false;send.innerHTML='<i class="fa-solid fa-paper-plane"></i> ส่งไปยัง Google Chat'}
+ };
+ renderPreview();
+}
 async function renderSettings(){
  const d=await api('/settings'),v=d.settings||{},admin=window.ssUser.role==='super_admin';
  const sidebarSize=Number(v.logo_scale||150),loginSize=Number(v.login_logo_scale||100);
@@ -931,7 +1042,7 @@ async function renderSettings(){
  const form=document.getElementById('settingsForm');if(admin)form.onsubmit=async e=>{e.preventDefault();try{await api('/settings',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});notify('บันทึกการตั้งค่าแล้ว')}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
 }
 
-window.dashboard=async function dashboard(){const me=await api('/me');const yearState=await api('/financial-years/state');if(yearState.lock_active){const ready=await waitForYearSwitch(yearState);if(!ready)return;return await window.dashboard()}if(yearState.needs_update){const updated=await showYearUpdateGate(yearState);if(!updated)return;return await window.dashboard()}const s=await api('/summary');app.innerHTML=\`<div class="shell"><aside class="sidebar" id="sidebar"><div class="side-brand"><div class="brandmark" data-logo-scope="sidebar"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo?v=${Date.now()}" alt="โลโก้สาขา" onload="this.style.display=\'block\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'none\'" onerror="this.style.display=\'none\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'block\'"></div><h2>ระบบสาขาสังคม</h2><p>ระบบบริหารจัดการการเงิน</p></div><nav class="nav"><button class="active" data-view="dashboard"><i class="fa-solid fa-house"></i>หน้าหลัก (Dashboard)</button><button data-view="finance"><i class="fa-solid fa-wallet"></i>การเงิน</button><button data-view="contributions"><i class="fa-solid fa-hand-holding-dollar"></i>เงินสมทบสาขา</button><button data-view="reimbursements"><i class="fa-solid fa-file-invoice-dollar"></i>เบิกจ่าย / ขออนุมัติ</button><button data-view="projects"><i class="fa-solid fa-diagram-project"></i>โครงการและกิจกรรม</button><button data-view="documents"><i class="fa-regular fa-folder-open"></i>เอกสารและไฟล์</button><button data-view="reports"><i class="fa-solid fa-chart-column"></i>รายงาน</button><button data-view="members"><i class="fa-solid fa-users"></i>สมาชิกและสิทธิ์</button><button data-view="settings"><i class="fa-solid fa-gear"></i>ตั้งค่าระบบ</button><button data-view="audit"><i class="fa-solid fa-clock-rotate-left"></i>ประวัติการดำเนินการ</button><button data-view="announcements"><i class="fa-solid fa-bell"></i>จัดการแจ้งเตือน</button><button id="logout"><i class="fa-solid fa-right-from-bracket"></i>ออกจากระบบ</button></nav></aside><button class="sidebar-backdrop" id="sidebarBackdrop" type="button" aria-label="ปิดเมนู" tabindex="-1"></button><main class="main"><header class="topbar"><div style="display:flex;gap:12px;align-items:center"><button class="hamb" id="hamb"><i class="fa-solid fa-bars"></i></button><div><h1><i class="fa-solid fa-house" style="color:var(--wine)"></i> หน้าแรก (Dashboard)</h1><div class="muted">ยินดีต้อนรับสู่ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา · ปีการเงิน พ.ศ. \${yearState.current_year}</div></div></div><div class="profile"><div class="clock-info"><div class="date muted" id="currentThaiDate"></div><div class="time" id="currentThaiTime"></div></div><span class="avatar"><i class="fa-regular fa-user"></i></span><div class="who"><b>\${esc(me.user.display_name||me.user.username)}\${me.user.student_id?' ('+esc(me.user.student_id)+')':''}</b><div class="muted">\${esc(me.user.role_label||'')}\${!me.user.student_id?' · '+esc(me.user.username):''}</div></div></div></header><div id="pageContent"><section class="stats"><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-wallet"></i></span><div><small>ยอดเงินคงเหลือรวม</small><strong style="color:\${Number(s.balance)<0?'#ff6b73':'#ffffff'}">\${money(s.balance)}</strong></div></div><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-arrow-trend-up"></i></span><div><small>รายรับ (เดือนนี้)</small><strong>\${money(s.income)}</strong></div></div><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-arrow-trend-down"></i></span><div><small>รายจ่าย (เดือนนี้)</small><strong>\${money(s.expense)}</strong></div></div><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-people-group"></i></span><div><small>เงินสมทบรวม (เดือนนี้)</small><strong>\${money(s.contributions)}</strong></div></div></section><section class="grid-main"><div class="card"><h3><i class="fa-solid fa-building-columns"></i> บัญชีธนาคาร</h3><div id="banks"></div></div><div class="card"><h3><i class="fa-solid fa-chart-column"></i> กราฟเปรียบเทียบรายรับ - รายจ่าย</h3><canvas id="flowChart" height="125"></canvas></div></section><section class="grid-lower"><div class="card"><h3><i class="fa-solid fa-chart-pie"></i> สัดส่วนการใช้จ่าย (เดือนนี้)</h3><div class="empty">ยังไม่มีข้อมูลค่าใช้จ่าย</div></div><div class="card"><h3><i class="fa-regular fa-square-check"></i> สถานะสำคัญในระบบ</h3><div class="status-grid"><div class="status">เงินสมทบค้างชำระ<strong>0 คน</strong></div><div class="status">คำขอเบิกจ่ายรอตรวจสอบ<strong>0 ราย</strong></div><div class="status">รออนุมัติ (รองประธาน)<strong>0 ราย</strong></div><div class="status">รออนุมัติ (ประธานสาขา)<strong>0 ราย</strong></div></div></div></section><section class="bottom"><div class="card"><h3><i class="fa-solid fa-list"></i> รายการเคลื่อนไหวล่าสุด</h3><div class="table-wrap"><table><thead><tr><th>วันที่</th><th>รายการ</th><th>ประเภท</th><th>จำนวนเงิน</th><th>บัญชี</th></tr></thead><tbody id="transactions"></tbody></table></div></div><div class="card"><h3><i class="fa-regular fa-bell"></i> การแจ้งเตือนล่าสุด</h3><div class="empty" id="recentNotifications">กำลังโหลดการแจ้งเตือน</div></div></section></div></main></div>\`;
+window.dashboard=async function dashboard(){const me=await api('/me');const yearState=await api('/financial-years/state');if(yearState.lock_active){const ready=await waitForYearSwitch(yearState);if(!ready)return;return await window.dashboard()}if(yearState.needs_update){const updated=await showYearUpdateGate(yearState);if(!updated)return;return await window.dashboard()}const s=await api('/summary');app.innerHTML=\`<div class="shell"><aside class="sidebar" id="sidebar"><div class="side-brand"><div class="brandmark" data-logo-scope="sidebar"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo?v=${Date.now()}" alt="โลโก้สาขา" onload="this.style.display=\'block\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'none\'" onerror="this.style.display=\'none\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'block\'"></div><h2>ระบบสาขาสังคม</h2><p>ระบบบริหารจัดการการเงิน</p></div><nav class="nav"><button class="active" data-view="dashboard"><i class="fa-solid fa-house"></i>หน้าหลัก (Dashboard)</button><button data-view="finance"><i class="fa-solid fa-wallet"></i>การเงิน</button><button data-view="contributions"><i class="fa-solid fa-hand-holding-dollar"></i>เงินสมทบสาขา</button><button data-view="reimbursements"><i class="fa-solid fa-file-invoice-dollar"></i>เบิกจ่าย / ขออนุมัติ</button><button data-view="projects"><i class="fa-solid fa-diagram-project"></i>โครงการและกิจกรรม</button><button data-view="documents"><i class="fa-regular fa-folder-open"></i>เอกสารและไฟล์</button><button data-view="reports"><i class="fa-solid fa-chart-column"></i>รายงาน</button><button data-view="members"><i class="fa-solid fa-users"></i>สมาชิกและสิทธิ์</button><button data-view="settings"><i class="fa-solid fa-gear"></i>ตั้งค่าระบบ</button><button data-view="audit"><i class="fa-solid fa-clock-rotate-left"></i>ประวัติการดำเนินการ</button><button data-view="announcements"><i class="fa-solid fa-bell"></i>จัดการแจ้งเตือน</button><div style="padding:14px 14px 4px;color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em">Google Chat</div><button data-view="google-chat-members"><i class="fa-solid fa-users"></i>สมาชิก Google Chat</button><button data-view="google-chat-send"><i class="fa-solid fa-paper-plane"></i>ส่งการแจ้งเตือน Google Chat</button><button id="logout"><i class="fa-solid fa-right-from-bracket"></i>ออกจากระบบ</button></nav></aside><button class="sidebar-backdrop" id="sidebarBackdrop" type="button" aria-label="ปิดเมนู" tabindex="-1"></button><main class="main"><header class="topbar"><div style="display:flex;gap:12px;align-items:center"><button class="hamb" id="hamb"><i class="fa-solid fa-bars"></i></button><div><h1><i class="fa-solid fa-house" style="color:var(--wine)"></i> หน้าแรก (Dashboard)</h1><div class="muted">ยินดีต้อนรับสู่ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา · ปีการเงิน พ.ศ. \${yearState.current_year}</div></div></div><div class="profile"><div class="clock-info"><div class="date muted" id="currentThaiDate"></div><div class="time" id="currentThaiTime"></div></div><span class="avatar"><i class="fa-regular fa-user"></i></span><div class="who"><b>\${esc(me.user.display_name||me.user.username)}\${me.user.student_id?' ('+esc(me.user.student_id)+')':''}</b><div class="muted">\${esc(me.user.role_label||'')}\${!me.user.student_id?' · '+esc(me.user.username):''}</div></div></div></header><div id="pageContent"><section class="stats"><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-wallet"></i></span><div><small>ยอดเงินคงเหลือรวม</small><strong style="color:\${Number(s.balance)<0?'#ff6b73':'#ffffff'}">\${money(s.balance)}</strong></div></div><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-arrow-trend-up"></i></span><div><small>รายรับ (เดือนนี้)</small><strong>\${money(s.income)}</strong></div></div><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-arrow-trend-down"></i></span><div><small>รายจ่าย (เดือนนี้)</small><strong>\${money(s.expense)}</strong></div></div><div class="card stat"><span class="stat-icon"><i class="fa-solid fa-people-group"></i></span><div><small>เงินสมทบรวม (เดือนนี้)</small><strong>\${money(s.contributions)}</strong></div></div></section><section class="grid-main"><div class="card"><h3><i class="fa-solid fa-building-columns"></i> บัญชีธนาคาร</h3><div id="banks"></div></div><div class="card"><h3><i class="fa-solid fa-chart-column"></i> กราฟเปรียบเทียบรายรับ - รายจ่าย</h3><canvas id="flowChart" height="125"></canvas></div></section><section class="grid-lower"><div class="card"><h3><i class="fa-solid fa-chart-pie"></i> สัดส่วนการใช้จ่าย (เดือนนี้)</h3><div class="empty">ยังไม่มีข้อมูลค่าใช้จ่าย</div></div><div class="card"><h3><i class="fa-regular fa-square-check"></i> สถานะสำคัญในระบบ</h3><div class="status-grid"><div class="status">เงินสมทบค้างชำระ<strong>0 คน</strong></div><div class="status">คำขอเบิกจ่ายรอตรวจสอบ<strong>0 ราย</strong></div><div class="status">รออนุมัติ (รองประธาน)<strong>0 ราย</strong></div><div class="status">รออนุมัติ (ประธานสาขา)<strong>0 ราย</strong></div></div></div></section><section class="bottom"><div class="card"><h3><i class="fa-solid fa-list"></i> รายการเคลื่อนไหวล่าสุด</h3><div class="table-wrap"><table><thead><tr><th>วันที่</th><th>รายการ</th><th>ประเภท</th><th>จำนวนเงิน</th><th>บัญชี</th></tr></thead><tbody id="transactions"></tbody></table></div></div><div class="card"><h3><i class="fa-regular fa-bell"></i> การแจ้งเตือนล่าสุด</h3><div class="empty" id="recentNotifications">กำลังโหลดการแจ้งเตือน</div></div></section></div></main></div>\`;
 initLogoImages(app);startHeaderClock();window.ssUser=me.user;wireNavigation();
 
 if(['member','vice_president'].includes(me.user.role)){const banks=await api('/accounts');document.getElementById('banks').innerHTML=(banks.items||[]).map(x=>\`<div class="bank"><div><b>\${esc(x.bank_name)}</b><small>\${esc(x.purpose)}</small><small>ชื่อบัญชี: \${esc(x.account_name||'-')}</small><small>เลขที่บัญชี: <strong>\${esc(x.account_number||'รอระบุเลขบัญชี')}</strong></small></div><b>\${money(x.balance)}</b></div>\`).join('')||'<div class="empty">ยังไม่มีข้อมูลบัญชีธนาคาร</div>';document.getElementById('transactions').innerHTML='<tr><td colspan="5" class="empty">รายการเคลื่อนไหวสงวนสำหรับเจ้าหน้าที่การเงิน</td></tr>'}else{const banks=await api('/accounts');document.getElementById('banks').innerHTML=banks.items.map(x=>\`<div class="bank"><div><b>\${x.bank_name}</b><small>\${x.purpose}</small></div><b>\${money(x.balance)}</b></div>\`).join('')||'<div class="empty">ยังไม่มีบัญชีธนาคาร</div>';const tx=await api('/transactions');document.getElementById('transactions').innerHTML=tx.items.map(x=>\`<tr><td>\${x.transaction_date}</td><td>\${x.description}</td><td>\${x.type==='income'?'รายรับ':'รายจ่าย'}</td><td><span class="\${x.type==='income'?'money-positive':'money-negative'}">\${money(x.amount)}</span></td><td>\${x.bank_name}</td></tr>\`).join('')||'<tr><td colspan="5" class="empty">ยังไม่มีรายการ</td></tr>'}
@@ -1267,20 +1378,24 @@ async function postGoogleWebhook(url,payload){
  if(!response.ok)throw new Error('Google Chat Webhook ตอบกลับ HTTP '+response.status);
  return body;
 }
-async function googleChatAccessToken(serviceAccount){
+async function googleChatAccessToken(serviceAccount,scope='https://www.googleapis.com/auth/chat.bot'){
  if(!serviceAccount?.client_email||!serviceAccount?.private_key)throw new Error('ข้อมูล Service Account ไม่ครบ');
  const tokenUri=String(serviceAccount.token_uri||'https://oauth2.googleapis.com/token');
  if(tokenUri!=='https://oauth2.googleapis.com/token')throw new Error('Token endpoint ของ Service Account ไม่ถูกต้อง');
  const pem=String(serviceAccount.private_key).replace(/-----BEGIN PRIVATE KEY-----/g,'').replace(/-----END PRIVATE KEY-----/g,'').replace(/\s/g,'');
  const header=b64Url(JSON.stringify({alg:'RS256',typ:'JWT'})),now=Math.floor(Date.now()/1000);
- const claims=b64Url(JSON.stringify({iss:serviceAccount.client_email,scope:'https://www.googleapis.com/auth/chat.bot',aud:tokenUri,iat:now,exp:now+3600}));
+ const claims=b64Url(JSON.stringify({iss:serviceAccount.client_email,scope:String(scope||'https://www.googleapis.com/auth/chat.bot'),aud:tokenUri,iat:now,exp:now+3600}));
  const unsigned=header+'.'+claims;
  const key=await crypto.subtle.importKey('pkcs8',b64BytesToArray(pem),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
  const signature=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,new TextEncoder().encode(unsigned));
  const assertion=unsigned+'.'+bytesToB64(new Uint8Array(signature)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
  const response=await fetch(tokenUri,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
  const result=await response.json().catch(()=>({}));
- if(!response.ok||!result.access_token)throw new Error('Google OAuth ไม่อนุญาตให้เชื่อมต่อ Chat App');
+ if(!response.ok||!result.access_token){
+  const detail=String(result.error_description||result.error||'');
+  if(String(scope).includes('chat.app.memberships'))throw new Error('Google ยังไม่อนุมัติสิทธิ์ chat.app.memberships สำหรับการเชิญสมาชิก กรุณาให้ผู้ดูแล Workspace อนุมัติ Chat app ก่อน'+(detail?' ('+detail+')':''));
+  throw new Error('Google OAuth ไม่อนุญาตให้เชื่อมต่อ Chat App'+(detail?' ('+detail+')':''));
+ }
  return result.access_token;
 }
 async function postGoogleChatApp(serviceAccount,spaceName,message){
@@ -1290,6 +1405,132 @@ async function postGoogleChatApp(serviceAccount,spaceName,message){
  const result=await response.json().catch(()=>({}));
  if(!response.ok)throw new Error('Google Chat App ตอบกลับ HTTP '+response.status+' '+String(result.error?.message||''));
  return result;
+}
+function googleChatSpaceName(value){
+ const space=String(value||'').trim();
+ if(!/^spaces\/[A-Za-z0-9_-]+$/.test(space))throw new Error('ชื่อห้อง Google Chat ไม่ถูกต้อง');
+ return space;
+}
+function sanitizeGoogleChatCardHtml(value){
+ let html=String(value||'').slice(0,24000);
+ html=html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi,'');
+ html=html.replace(/<a\b([^>]*)>/gi,(_,attrs)=>{
+  const href=attrs.match(/href\s*=\s*(['"])(https:\/\/[^'"]+)\1/i);
+  return href?'<a href="'+href[2].replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'">':'';
+ });
+ html=html.replace(/<\/a\s*>/gi,'</a>');
+ html=html.replace(/<font\b([^>]*)>/gi,(_,attrs)=>{
+  const color=attrs.match(/color\s*=\s*(['"])(#[0-9a-f]{3,8})\1/i);
+  return color?'<font color="'+color[2]+'">':'';
+ });
+ html=html.replace(/<\/font\s*>/gi,'</font>');
+ html=html.replace(/<(\/)?(b|strong|i|em|u|s|del|br|p|div|ul|ol|li)\b[^>]*>/gi,(_,close,tag)=>'<'+(close?'/':'')+tag.toLowerCase()+'>');
+ html=html.replace(/<[^>]*>/g,'');
+ return html;
+}
+function decodeChatHtmlEntities(value){
+ return String(value||'').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&quot;/gi,'"').replace(/&#39;/gi,"'");
+}
+function googleChatHtmlToText(value){
+ let text=sanitizeGoogleChatCardHtml(value);
+ text=text.replace(/<a href="(https:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,'<$1|$2>');
+ text=text.replace(/<(b|strong)>/gi,'*').replace(/<\/(b|strong)>/gi,'*');
+ text=text.replace(/<(i|em)>/gi,'_').replace(/<\/(i|em)>/gi,'_');
+ text=text.replace(/<(s|del)>/gi,'~').replace(/<\/(s|del)>/gi,'~');
+ text=text.replace(/<li>/gi,'• ').replace(/<\/(p|div|li)>/gi,'\n').replace(/<br>/gi,'\n');
+ text=text.replace(/<font[^>]*>/gi,'').replace(/<\/font>/gi,'').replace(/<[^>]*>/g,'');
+ text=decodeChatHtmlEntities(text).replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+ if(!text)throw new Error('กรุณาใส่ข้อความก่อนส่ง');
+ return text;
+}
+function googleChatErrorMessage(result,status){
+ const detail=String(result?.error?.message||result?.message||'');
+ if(status===403&&/not a member|membership|permission/i.test(detail))return 'Google Chat App ยังไม่ได้เข้าร่วมห้องนี้ หรือยังไม่มีสิทธิ์ตามที่ API ต้องการ กรุณาเพิ่มแอป SSFinance เป็นสมาชิกของห้องก่อน';
+ if(status===403&&/scope|insufficient/i.test(detail))return 'Google ยังไม่ได้อนุมัติสิทธิ์สำหรับการดำเนินการนี้';
+ return 'Google Chat API HTTP '+status+(detail?' · '+detail:'');
+}
+async function googleChatApiRequest(serviceAccount,url,options={},scope='https://www.googleapis.com/auth/chat.bot'){
+ const token=await googleChatAccessToken(serviceAccount,scope);
+ const response=await fetch(url,{...options,headers:{authorization:'Bearer '+token,...(options.headers||{})}});
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(googleChatErrorMessage(result,response.status));
+ return result;
+}
+async function listGoogleChatMembers(config){
+ const space=googleChatSpaceName(config.spaceName),members=[];
+ let pageToken='';
+ for(let page=0;page<20;page++){
+  const params=new URLSearchParams({pageSize:'1000',filter:'member.type = "HUMAN"'});
+  if(pageToken)params.set('pageToken',pageToken);
+  const result=await googleChatApiRequest(config.serviceAccount,'https://chat.googleapis.com/v1/'+space+'/members?'+params.toString());
+  for(const membership of result.memberships||[]){
+   const member=membership.member||{};
+   if(member.type!=='BOT')members.push({
+    membership_name:membership.name||'',
+    state:membership.state||'UNKNOWN',
+    role:membership.role||'ROLE_MEMBER',
+    name:member.name||'',
+    display_name:member.displayName||'ผู้ใช้ Google Chat',
+    email:member.email||'',
+    avatar_url:member.avatarUrl||'',
+    type:member.type||'HUMAN'
+   });
+  }
+  pageToken=String(result.nextPageToken||'');
+  if(!pageToken)break;
+ }
+ return members;
+}
+async function inviteGoogleChatMember(config,email){
+ const normalized=String(email||'').trim().toLowerCase();
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized))throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+ if(['gmail.com','googlemail.com'].includes(normalized.split('@').pop()))throw new Error('ระบบเชิญได้เฉพาะบัญชีภายในองค์กร Google Workspace ไม่รองรับ Gmail ส่วนตัว');
+ const space=googleChatSpaceName(config.spaceName);
+ const result=await googleChatApiRequest(config.serviceAccount,'https://chat.googleapis.com/v1/'+space+'/members',{
+  method:'POST',headers:{'content-type':'application/json; charset=UTF-8'},
+  body:JSON.stringify({member:{name:'users/'+normalized,type:'HUMAN'}})
+ },'https://www.googleapis.com/auth/chat.app.memberships');
+ return result;
+}
+async function uploadGoogleChatAttachment(config,file){
+ const space=googleChatSpaceName(config.spaceName),boundary='ssfinance_'+crypto.randomUUID().replace(/-/g,'');
+ const metadata=JSON.stringify({filename:String(file.name||'attachment').slice(0,240)});
+ const bytes=await file.arrayBuffer();
+ const body=new Blob([
+  '--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+metadata+'\r\n',
+  '--'+boundary+'\r\nContent-Type: '+String(file.type||'application/octet-stream')+'\r\n\r\n',
+  bytes,
+  '\r\n--'+boundary+'--'
+ ]);
+ const result=await googleChatApiRequest(config.serviceAccount,'https://chat.googleapis.com/upload/v1/'+space+'/attachments:upload?uploadType=multipart',{
+  method:'POST',headers:{'content-type':'multipart/related; boundary='+boundary},body
+ });
+ if(!result.attachmentDataRef)throw new Error('Google Chat ไม่ส่งข้อมูลอ้างอิงไฟล์กลับมา กรุณาลองใหม่');
+ return result;
+}
+function buildGoogleChatCardPayload(data){
+ const title=String(data.title||'').trim().slice(0,200);
+ if(!title)throw new Error('กรุณาระบุหัวข้อ Card');
+ const subtitle=String(data.subtitle||'').trim().slice(0,200);
+ const sectionHeader=String(data.section_header||'').trim().slice(0,200);
+ const body=sanitizeGoogleChatCardHtml(data.body_html||'');
+ if(!body.replace(/<[^>]*>/g,'').trim())throw new Error('กรุณาใส่เนื้อหา Card');
+ const header={title,subtitle};
+ const imageUrl=String(data.image_url||'').trim();
+ if(imageUrl){
+  let url;try{url=new URL(imageUrl)}catch(_){throw new Error('URL รูปภาพไม่ถูกต้อง')}
+  if(url.protocol!=='https:')throw new Error('รูปภาพส่วนหัวต้องใช้ URL แบบ HTTPS');
+  header.imageUrl=url.toString();
+ }
+ const widgets=[{textParagraph:{text:body}}];
+ const buttonText=String(data.button_text||'').trim().slice(0,40),buttonUrl=String(data.button_url||'').trim();
+ if(buttonText||buttonUrl){
+  if(!buttonText||!buttonUrl)throw new Error('กรุณาระบุทั้งข้อความปุ่มและ URL');
+  let url;try{url=new URL(buttonUrl)}catch(_){throw new Error('URL ของปุ่มไม่ถูกต้อง')}
+  if(!['https:','http:'].includes(url.protocol))throw new Error('URL ของปุ่มต้องเป็น HTTP หรือ HTTPS');
+  widgets.push({buttonList:{buttons:[{text:buttonText,onClick:{openLink:{url:url.toString()}}}]}});
+ }
+ return {cardsV2:[{cardId:'ssfinance-card-'+crypto.randomUUID(),card:{header,sections:[{...(sectionHeader?{header:sectionHeader}:{}),widgets}]}}]};
 }
 function googleChatCard(title,subtitle,fields,color){
  const widgets=(fields||[]).map(field=>({decoratedText:{topLabel:chatHtml(field.label),text:chatHtml(field.value),wrapText:true}}));
@@ -2147,6 +2388,62 @@ if(url.pathname==='/api/reports.csv'&&request.method==='GET'){if(!['super_admin'
  const byMonth=new Map((grouped.results||[]).map(x=>[Number(x.month),x]));let balance=opening.value||0;const lines=['เดือน,ยอดต้นเดือน,รายรับ,รายจ่าย,เงินสมทบ,ยอดปลายเดือน'];
  for(const m of (month?[month]:Array.from({length:12},(_,i)=>i+1))){const x=byMonth.get(m)||{income:0,expense:0,contributions:0};const op=balance;balance+=x.income-x.expense+x.contributions;lines.push([m,op/100,x.income/100,x.expense/100,x.contributions/100,balance/100].join(','))}
  return new Response('\\uFEFF'+lines.join('\\r\\n'),{headers:{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="ssfinance-report-'+year+'.csv"','cache-control':'no-store'}});
+}
+if(url.pathname==='/api/google-chat/members'&&request.method==='GET'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ดูสมาชิก Google Chat ได้'},403);
+ const config=getGoogleChatConfig(env);
+ if(!config.serviceAccount||!config.spaceName)return json({message:'กรุณาตั้งค่า Google Chat Service Account และ Space Name ใน Cloudflare ก่อน'},400);
+ try{return json({ok:true,members:await listGoogleChatMembers(config)})}
+ catch(error){return json({message:error.message||'ไม่สามารถอ่านสมาชิก Google Chat ได้'},502)}
+}
+if(url.pathname==='/api/google-chat/members'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่เชิญสมาชิก Google Chat ได้'},403);
+ const config=getGoogleChatConfig(env);
+ if(!config.serviceAccount||!config.spaceName)return json({message:'กรุณาตั้งค่า Google Chat Service Account และ Space Name ใน Cloudflare ก่อน'},400);
+ let value;try{value=await request.json()}catch(_){return json({message:'ข้อมูลคำเชิญไม่ถูกต้อง'},400)}
+ const email=String(value.email||'').trim().toLowerCase();
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({message:'กรุณาระบุอีเมลให้ถูกต้อง'},400);
+ if(['gmail.com','googlemail.com'].includes(email.split('@').pop()))return json({message:'ไม่รองรับ Gmail ส่วนตัว เชิญได้เฉพาะบัญชีภายในองค์กร Google Workspace'},400);
+ try{
+  const membership=await inviteGoogleChatMember(config,email);
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'invite','google_chat_member',membership.name||null,JSON.stringify({email,state:membership.state||'INVITED'})).run();
+  return json({ok:true,email,state:membership.state||'INVITED',message:membership.state==='JOINED'?'เพิ่มสมาชิกเข้าห้องแล้ว':'ส่งคำเชิญเข้าห้องแล้ว'});
+ }catch(error){return json({message:error.message||'ส่งคำเชิญ Google Chat ไม่สำเร็จ'},502)}
+}
+if(url.pathname==='/api/google-chat/send'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ส่ง Google Chat ได้'},403);
+ const config=getGoogleChatConfig(env);
+ if(!config.serviceAccount||!config.spaceName)return json({message:'กรุณาตั้งค่า Google Chat Service Account และ Space Name ใน Cloudflare ก่อน'},400);
+ let form;try{form=await request.formData()}catch(_){return json({message:'ข้อมูลข้อความหรือไฟล์แนบไม่ถูกต้อง'},400)}
+ const mode=String(form.get('mode')||'text');
+ if(!['text','card'].includes(mode))return json({message:'รูปแบบการส่งไม่ถูกต้อง'},400);
+ const files=form.getAll('attachments').filter(file=>file&&typeof file.arrayBuffer==='function'&&file.size>0);
+ if(files.length>8)return json({message:'แนบไฟล์ได้ไม่เกิน 8 ไฟล์ต่อครั้ง'},400);
+ const totalSize=files.reduce((sum,file)=>sum+Number(file.size||0),0);
+ if(files.some(file=>file.size>20*1024*1024)||totalSize>75*1024*1024)return json({message:'ไฟล์แต่ละไฟล์ต้องไม่เกิน 20 MB และรวมกันไม่เกิน 75 MB'},400);
+ if(mode==='card'&&files.length)return json({message:'โหมด Card ใช้รูปภาพส่วนหัวผ่าน URL ได้ ส่วนไฟล์แนบหลายรายการใช้โหมดข้อความธรรมดา'},400);
+ const textHtml=String(form.get('body_html')||'');
+ const cardData={title:String(form.get('card_title')||''),subtitle:String(form.get('card_subtitle')||''),section_header:String(form.get('card_section_header')||''),body_html:String(form.get('card_body_html')||''),image_url:String(form.get('card_image_url')||''),button_text:String(form.get('card_button_text')||''),button_url:String(form.get('card_button_url')||'')};
+ let payload,description='';
+ try{
+  if(mode==='card'){
+   payload=buildGoogleChatCardPayload(cardData);
+   description=cardData.title;
+  }else{
+   const text=googleChatHtmlToText(textHtml);
+   if(new TextEncoder().encode(text).length>30000)throw new Error('ข้อความยาวเกินกำหนด กรุณาแบ่งส่งเป็นหลายข้อความ');
+   const attachments=[];
+   for(const file of files)attachments.push(await uploadGoogleChatAttachment(config,file));
+   payload={text,markupSyntax:'MARKUP_SYNTAX_CHAT',...(attachments.length?{attachment:attachments}:{})};
+   description=text.slice(0,180);
+  }
+  const result=await postGoogleChatApp(config.serviceAccount,config.spaceName,payload);
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','google_chat_message',result.name||null,JSON.stringify({mode,description,attachment_count:files.length,attachment_names:files.map(file=>String(file.name||'').slice(0,160)),google_message_name:result.name||null,status:'sent'})).run();
+  return json({ok:true,mode,message_name:result.name||null,attachment_count:files.length,message:'ส่งข้อความไปยัง Google Chat แล้ว'});
+ }catch(error){
+  try{await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send_failed','google_chat_message',JSON.stringify({mode,description,error:String(error?.message||error).slice(0,800),attachment_count:files.length})).run()}catch(_){}
+  return json({message:error.message||'ส่งข้อความไปยัง Google Chat ไม่สำเร็จ'},502);
+ }
 }
 if(url.pathname==='/api/google-chat/config'&&request.method==='GET'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ตรวจสอบการเชื่อมต่อได้'},403);
