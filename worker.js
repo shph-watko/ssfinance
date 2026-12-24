@@ -1100,7 +1100,7 @@ window.__ssLoginSubmit = async function(event){
   if(!meResponse.ok)throw new Error('เซิร์ฟเวอร์รับรหัสผ่านแล้ว แต่เบราว์เซอร์ไม่ได้ส่ง Session กลับมา กรุณาอนุญาตคุกกี้ของเว็บไซต์นี้');
   const me=await meResponse.json();
   if(!me.user)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้หลังเข้าสู่ระบบ');
-  if(typeof window.dashboard!=='function')throw new Error('สคริปต์หน้า Dashboard ยังไม่พร้อมใช้งาน กรุณารีเฟรชหน้าเว็บหนึ่งครั้ง');
+  if(typeof window.dashboard!=='function'){const refreshedUrl=new URL(window.location.href);refreshedUrl.searchParams.set('_ss_dashboard_refresh',String(Date.now()));window.location.replace(refreshedUrl.pathname+refreshedUrl.search);return false;}
   await window.dashboard();
  }catch(err){
   const message=String(err&&err.message||'เกิดข้อผิดพลาด ไม่สามารถเข้าสู่ระบบได้');
@@ -2568,4 +2568,4 @@ if(url.pathname==='/api/audit'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT a.*,u.username,u.display_name FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 300').all();return json({items:rows.results||[]});
 }
 
-return json({message:'ไม่พบรายการที่ร้องขอ'},404)}const accept=request.headers.get('Accept')||'';if(accept.includes('text/html')||url.pathname==='/')return new Response(html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-cache'}});return new Response('Not found',{status:404})}catch(e){console.error('SSFinance runtime error',{path:new URL(request.url).pathname,name:e?.name,message:e?.message,stack:e?.stack});return json({message:'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้'},500)}}};
+return json({message:'ไม่พบรายการที่ร้องขอ'},404)}const accept=request.headers.get('Accept')||'';if(accept.includes('text/html')||url.pathname==='/')return new Response(html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate'}});return new Response('Not found',{status:404})}catch(e){console.error('SSFinance runtime error',{path:new URL(request.url).pathname,name:e?.name,message:e?.message,stack:e?.stack});return json({message:'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้'},500)}}};
