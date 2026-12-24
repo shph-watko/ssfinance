@@ -2552,13 +2552,16 @@ if(url.pathname==='/api/settings'&&request.method==='GET'){if(u.role!=='super_ad
 if(url.pathname==='/api/settings/legal-pages'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่แก้ไขหน้า Terms of Service, Privacy Policy และ Support ได้'},403);
  let value;try{value=await request.json()}catch(_){return json({message:'ข้อมูลหน้าเว็บไซต์ไม่ถูกต้อง'},400)}
- const fields=[['terms_html','legal_terms_html','Terms of Service'],['privacy_html','legal_privacy_html','Privacy Policy'],['support_html','legal_support_html','Support']],saved=[];
+ const fields=[['terms_html','legal_terms_html','Terms of Service'],['privacy_html','legal_privacy_html','Privacy Policy'],['support_html','legal_support_html','Support']],prepared=[],saved=[];
  for(const [input,key,label] of fields){
   if(typeof value[input]!=='string'||value[input].length>150000)return json({message:'เนื้อหา '+label+' ต้องเป็น HTML และมีความยาวไม่เกิน 150,000 ตัวอักษร'},400);
   const html=sanitizeLegalHtml(value[input]);
   if(!html.replace(/<[^>]*>/g,'').trim())return json({message:'กรุณาระบุเนื้อหา '+label+' ก่อนบันทึก'},400);
-  await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,html).run();
-  saved.push({key,length:html.length});
+  prepared.push({key,html});
+ }
+ for(const item of prepared){
+  await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(item.key,item.html).run();
+  saved.push({key:item.key,length:item.html.length});
  }
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','legal_pages',JSON.stringify(saved)).run();
  return json({ok:true,saved,message:'บันทึกหน้า Terms of Service, Privacy Policy และ Support เรียบร้อยแล้ว'});
