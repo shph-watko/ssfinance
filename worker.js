@@ -1417,6 +1417,8 @@ function googleChatSpaceName(value){
 function sanitizeGoogleChatCardHtml(value){
  let html=String(value||'').slice(0,24000);
  html=html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi,'');
+ html=html.replace(/<(?:p|div|ul|ol)\b[^>]*>/gi,'');
+ html=html.replace(/<li\b[^>]*>/gi,'• ').replace(/<\/(?:p|div|li)\s*>/gi,'<br>');
  html=html.replace(/<a\b([^>]*)>/gi,(_,attrs)=>{
   const href=attrs.match(/href\s*=\s*(['"])(https:\/\/[^'"]+)\1/i);
   return href?'<a href="'+href[2].replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'">':'';
@@ -1427,8 +1429,8 @@ function sanitizeGoogleChatCardHtml(value){
   return color?'<font color="'+color[2]+'">':'';
  });
  html=html.replace(/<\/font\s*>/gi,'</font>');
- html=html.replace(/<(\/)?(b|strong|i|em|u|s|del|br|p|div|ul|ol|li)\b[^>]*>/gi,(_,close,tag)=>'<'+(close?'/':'')+tag.toLowerCase()+'>');
- html=html.replace(/<(?!\/?(?:b|strong|i|em|u|s|del|br|p|div|ul|ol|li|a|font)\b)[^>]*>/gi,'');
+ html=html.replace(/<(\/)?(b|strong|i|em|u|s|del|br)\b[^>]*>/gi,(_,close,tag)=>'<'+(close?'/':'')+tag.toLowerCase()+'>');
+ html=html.replace(/<(?!\/?(?:b|strong|i|em|u|s|del|br|a|font)\b)[^>]*>/gi,'');
  return html;
 }
 function decodeChatHtmlEntities(value){
