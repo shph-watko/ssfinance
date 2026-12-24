@@ -338,7 +338,7 @@ async function renderReimbursements(){
    const legacy=document.querySelector('[data-legacy-account-for="'+id+'"]'),proof=document.querySelector('[data-payment-proof-for="'+id+'"]');
    if(legacy)fd.set('account_id',legacy.value);const queue=proof?proof._multiFileQueueApi:null;if(queue)queue.appendTo(fd,'proof');
    const response=await fetch('/api/reimbursements/action',{method:'POST',body:fd});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถบันทึกการจ่ายได้')}
-  }else await api('/reimbursements/action',{method:'POST',body:JSON.stringify({request_id:id,action})});
+  }else{let note='';if(action==='reject'){const result=await Swal.fire({title:'เหตุผลที่ตีกลับคำขอเบิก',input:'textarea',inputPlaceholder:'ระบุเหตุผลให้ผู้ขอเบิกทราบ',showCancelButton:true,confirmButtonText:'บันทึกการตีกลับ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'});if(!result.isConfirmed)return;note=String(result.value||'').trim()}await api('/reimbursements/action',{method:'POST',body:JSON.stringify({request_id:id,action,note})})}
   notify('บันทึกผลการดำเนินการเรียบร้อยแล้ว');renderReimbursements()
  }catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}});
  document.querySelectorAll('[data-reimbursement-delete]').forEach(button=>button.onclick=async()=>{
@@ -1580,7 +1580,7 @@ if(url.pathname==='/api/summary'){if(['member','vice_president'].includes(u.role
 
 if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบรายการการเงินได้'},403);
- const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,type,description,proof_key FROM transactions WHERE id=?').bind(id).first();
+ const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,type,account_id,amount,category,description,transaction_date,proof_key FROM transactions WHERE id=?').bind(id).first();
  if(!row)return json({message:'ไม่พบรายการทางการเงิน'},404);
  const txAttachments=await env.DB.prepare("SELECT id,object_key FROM file_attachments WHERE entity_type='transaction' AND entity_id=?").bind(id).all();
  for(const attachment of txAttachments.results||[])try{await env.FILES.delete(attachment.object_key)}catch(_){}
@@ -1610,6 +1610,8 @@ if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  if(row.proof_key)try{await env.FILES.delete(row.proof_key)}catch(_){}
  await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(id).run();
  await env.DB.prepare("DELETE FROM audit_logs WHERE entity='transaction' AND entity_id=?").bind(id).run();
+ const account=await env.DB.prepare('SELECT bank_name,purpose FROM bank_accounts WHERE id=?').bind(row.account_id).first();
+ emitFinanceCard(env,ctx,'มีการลบรายการธุรกรรม',row.description,[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ประเภท',value:row.type==='income'?'รายรับ':row.type==='expense'?'รายจ่าย':'เงินสมทบ'},{label:'จำนวนเงินที่ลบ',value:chatAmount(row.amount)},{label:'บัญชี',value:(account?.bank_name||'')+' — '+(account?.purpose||'')},{label:'วันที่รายการ',value:row.transaction_date},{label:'รายการเชื่อมโยงที่ลบ',value:relatedRequests.length+' คำขอเบิกจ่าย'}],'#d93025');
  return json({ok:true,linked_reimbursements_removed:relatedRequests.length});
 }
 if(url.pathname==='/api/transactions'&&request.method==='POST'){
