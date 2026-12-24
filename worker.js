@@ -1424,6 +1424,7 @@ function sanitizeGoogleChatCardHtml(value){
   return href?'<a href="'+href[2].replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'">':'';
  });
  html=html.replace(/<\/a\s*>/gi,'</a>');
+ html=html.replace(/<(\/?)strike\b[^>]*>/gi,(_,close)=>'<'+(close?'/':'')+'s>');
  html=html.replace(/<font\b([^>]*)>/gi,(_,attrs)=>{
   const color=attrs.match(/color\s*=\s*(['"])(#[0-9a-f]{3,8})\1/i);
   return color?'<font color="'+color[2]+'">':'';
