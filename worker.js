@@ -1769,8 +1769,10 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
 }
 if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบประวัติเงินสมทบได้'},403);
- const v=await request.json(),id=String(v.id||''),payment=await env.DB.prepare('SELECT id,proof_key,status FROM contribution_payments WHERE id=?').bind(id).first();
+ const v=await request.json(),id=String(v.id||''),payment=await env.DB.prepare('SELECT id,period_id,user_id,amount,proof_key,status FROM contribution_payments WHERE id=?').bind(id).first();
  if(!payment)return json({message:'ไม่พบประวัติเงินสมทบ'},404);
+ const paymentMember=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(payment.user_id).first();
+ const paymentPeriod=await env.DB.prepare('SELECT title FROM contribution_periods WHERE id=?').bind(payment.period_id).first();
  if(payment.proof_key)try{await env.FILES.delete(payment.proof_key)}catch(_){}
  const transactions=await env.DB.prepare("SELECT id,proof_key FROM transactions WHERE type='contribution' AND description=?").bind('เงินสมทบสาขา '+id).all();
  for(const tx of transactions.results||[]){if(tx.proof_key&&tx.proof_key!==payment.proof_key)try{await env.FILES.delete(tx.proof_key)}catch(_){}await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(tx.id).run();}
@@ -1778,6 +1780,7 @@ if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
   env.DB.prepare("DELETE FROM audit_logs WHERE entity='contribution_payment' AND entity_id=?").bind(id),
   env.DB.prepare('DELETE FROM contribution_payments WHERE id=?').bind(id)
  ]);
+ emitFinanceCard(env,ctx,'มีการลบประวัติเงินสมทบ',paymentPeriod?.title||'เงินสมทบสาขา',[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'สมาชิก',value:paymentMember?.display_name||paymentMember?.username||'สมาชิก'},{label:'จำนวนเงินที่ลบ',value:chatAmount(payment.amount)},{label:'สถานะเดิม',value:payment.status==='approved'?'ยืนยันแล้ว':payment.status==='pending'?'รอตรวจสอบ':'ไม่อนุมัติ'}],'#d93025');
  return json({ok:true});
 }
 if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
@@ -1942,13 +1945,17 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  await env.DB.prepare('INSERT INTO reimbursement_approvals(id,request_id,actor_id,stage,decision,note) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),r.id,u.id,stage,v.action,String(v.note||'')).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.action,'reimbursement',r.id,JSON.stringify({from:stage,to:next,requester_id:r.requester_id,requester_role:requester.role,treasurer_id:r.treasurer_id,vice_president_id:r.vice_president_id,president_id:r.president_id})).run();
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่ายของท่านเปลี่ยนสถานะเป็น '+next+(v.note?' เหตุผล: '+String(v.note):'')).run();
- emitFinanceCard(env,ctx,v.action==='approve'?'คำขอเบิกจ่ายได้รับการอนุมัติ':'คำขอเบิกจ่ายถูกตีกลับ',r.purpose,[{label:'ผู้ขอเบิก',value:requester.display_name||requester.username||r.requester_id},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ขั้นตอน',value:stage},{label:'ผลการดำเนินการ',value:v.action==='approve'?'อนุมัติแล้ว':'ไม่อนุมัติ'},{label:'สถานะถัดไป',value:next},{label:'เหตุผล',value:v.action==='reject'?(String(v.note||'ไม่ระบุเหตุผล')):'-'}],v.action==='approve'?'#188038':'#d93025');
+ const transferAccount=r.source_account_id?await env.DB.prepare('SELECT bank_name,purpose,transfer_role FROM bank_accounts WHERE id=?').bind(r.source_account_id).first():null;
+ const transferAssignee=transferAccount?await env.DB.prepare('SELECT display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at LIMIT 1').bind(transferAccount.transfer_role).first():null;
+ emitFinanceCard(env,ctx,v.action==='approve'?'คำขอเบิกจ่ายได้รับการอนุมัติ':'คำขอเบิกจ่ายถูกตีกลับ',r.purpose,[{label:'ผู้ขอเบิก',value:requester.display_name||requester.username||r.requester_id},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ขั้นตอน',value:stage},{label:'ผลการดำเนินการ',value:v.action==='approve'?'อนุมัติแล้ว':'ไม่อนุมัติ'},{label:'สถานะถัดไป',value:next},{label:'แหล่งเงิน',value:transferAccount?transferAccount.bank_name+' — '+transferAccount.purpose:'ไม่ระบุ'},{label:'ผู้รับผิดชอบโอนเงิน',value:transferAccount?({treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา'}[transferAccount.transfer_role]||'ผู้รับผิดชอบ')+(transferAssignee?' · '+(transferAssignee.display_name||transferAssignee.username):''):'ไม่ระบุ'},{label:'เหตุผล',value:v.action==='reject'?(String(v.note||'ไม่ระบุเหตุผล')):'-'}],v.action==='approve'?'#188038':'#d93025');
  return json({ok:true,status:next});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบคำขอเบิกจ่ายได้'},403);
  const v=await request.json(),id=String(v.id||''),r=await env.DB.prepare('SELECT * FROM reimbursement_requests WHERE id=?').bind(id).first();
  if(!r)return json({message:'ไม่พบคำขอเบิกจ่าย'},404);
+ const requesterInfo=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(r.requester_id).first();
+ const sourceInfo=r.source_account_id?await env.DB.prepare('SELECT bank_name,purpose FROM bank_accounts WHERE id=?').bind(r.source_account_id).first():null;
  const audit=await env.DB.prepare("SELECT details FROM audit_logs WHERE entity='reimbursement' AND entity_id=? AND action='pay'").bind(id).all();
  let transactionIds=[];for(const row of audit.results||[])try{const details=JSON.parse(row.details||'{}');if(details.transaction_id)transactionIds.push(details.transaction_id)}catch(_){}
  const reimbursementAttachments=await env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_type='reimbursement' AND entity_id=?").bind(id).all();
@@ -1969,6 +1976,7 @@ if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
   env.DB.prepare("DELETE FROM audit_logs WHERE entity='reimbursement' AND entity_id=?").bind(id),
   env.DB.prepare('DELETE FROM reimbursement_requests WHERE id=?').bind(id)
  ]);
+ emitFinanceCard(env,ctx,'มีการลบคำขอเบิกจ่าย',r.purpose,[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ผู้ขอเบิก',value:requesterInfo?.display_name||requesterInfo?.username||r.requester_id},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'แหล่งเงิน',value:sourceInfo?sourceInfo.bank_name+' — '+sourceInfo.purpose:'ไม่ระบุ'},{label:'สถานะก่อนลบ',value:r.status},{label:'ประวัติการโอนที่ลบ',value:transactionIds.length+' รายการ'}],'#d93025');
  return json({ok:true});
 }
 const reimbursementProof=url.pathname.match(/^\/api\/reimbursements\/proof\/([a-f0-9-]+)$/i);
