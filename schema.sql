@@ -153,3 +153,20 @@ CREATE INDEX IF NOT EXISTS idx_annual_archives_date ON financial_year_archives(a
 CREATE INDEX IF NOT EXISTS idx_announcement_active ON system_announcements(active,published_at);
 CREATE INDEX IF NOT EXISTS idx_financial_year_jobs_status ON financial_year_jobs(status,created_at);
 CREATE INDEX IF NOT EXISTS idx_financial_year_imports_target ON financial_year_imports(target_year,resource);
+
+-- Multiple file attachments for transactions and reimbursement records
+CREATE TABLE IF NOT EXISTS file_attachments (
+ id TEXT PRIMARY KEY,
+ entity_type TEXT NOT NULL,
+ entity_id TEXT NOT NULL,
+ field TEXT NOT NULL,
+ object_key TEXT NOT NULL,
+ file_name TEXT NOT NULL,
+ content_type TEXT NOT NULL,
+ size INTEGER NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_file_attachments_entity
+ ON file_attachments(entity_type,entity_id,field,created_at);
+CREATE INDEX IF NOT EXISTS idx_file_attachments_object
+ ON file_attachments(object_key);
