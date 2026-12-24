@@ -1428,7 +1428,7 @@ function sanitizeGoogleChatCardHtml(value){
  });
  html=html.replace(/<\/font\s*>/gi,'</font>');
  html=html.replace(/<(\/)?(b|strong|i|em|u|s|del|br|p|div|ul|ol|li)\b[^>]*>/gi,(_,close,tag)=>'<'+(close?'/':'')+tag.toLowerCase()+'>');
- html=html.replace(/<[^>]*>/g,'');
+ html=html.replace(/<(?!\/?(?:b|strong|i|em|u|s|del|br|p|div|ul|ol|li|a|font)\b)[^>]*>/gi,'');
  return html;
 }
 function decodeChatHtmlEntities(value){
