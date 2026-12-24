@@ -848,11 +848,24 @@ async function renderSettings(){
  '<section class="card"><h3>โลโก้หน้าเข้าสู่ระบบ</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ที่หน้า Login โดยไม่กระทบโลโก้แถบเมนู</p><div class="logo-preview--login" id="loginLogoPreviewBox" style="--login-logo-scale:'+loginSize+'"><img id="loginLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้หน้าเข้าสู่ระบบ"><div class="logo-placeholder" id="loginLogoPlaceholder">ตัวอย่างโลโก้หน้าเข้าสู่ระบบ</div></div><label for="loginLogoScale">ขนาดโลโก้หน้า Login <strong id="loginLogoScaleValue">'+loginSize+'%</strong></label><input class="field" id="loginLogoScale" type="range" min="60" max="220" step="5" value="'+loginSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveLoginLogoScale">บันทึกขนาดโลโก้หน้า Login</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>โลโก้แถบเมนู</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ในแถบเมนูด้านข้าง โดยไม่กระทบหน้า Login</p><div class="logo-preview--sidebar" id="sidebarLogoPreviewBox" style="--logo-scale:'+sidebarSize+'"><img id="sidebarLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้แถบเมนู"><div class="logo-placeholder" id="sidebarLogoPlaceholder">ตัวอย่างโลโก้แถบเมนู</div></div><label for="sidebarLogoScale">ขนาดโลโก้แถบเมนู <strong id="sidebarLogoScaleValue">'+sidebarSize+'%</strong></label><input class="field" id="sidebarLogoScale" type="range" min="80" max="220" step="5" value="'+sidebarSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveSidebarLogoScale">บันทึกขนาดโลโก้แถบเมนู</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>ไฟล์โลโก้สาขา</h3><p class="muted">อัปโหลดไฟล์เดียวเพื่อใช้ร่วมกันทั้งหน้า Login และแถบเมนู รองรับ PNG, JPG และ WebP ไม่เกิน 5 MB</p>'+(admin?'<form id="logoForm"><label>เลือกไฟล์โลโก้</label><input class="field" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required><button class="primary" type="submit">อัปโหลดและเปลี่ยนโลโก้</button></form>':'<p class="muted">บัญชีนี้สามารถดูโลโก้ได้เท่านั้น</p>')+'</section><section class="card"><h3>ฟอนต์เอกสาร PDF</h3><p class="muted">สถานะ: '+(v.font_object_key?'ติดตั้งฟอนต์แล้ว':'ยังไม่ได้ติดตั้งฟอนต์')+'</p>'+(admin?'<form id="fontForm"><label>เลือกไฟล์ TH Sarabun PSK (.ttf)</label><input class="field" type="file" name="font" accept=".ttf,font/ttf,application/x-font-ttf" required><button class="primary" type="submit">อัปโหลดฟอนต์สำหรับ PDF</button></form>':'<p class="muted">เฉพาะผู้ดูแลสูงสุดสามารถอัปโหลดหรือเปลี่ยนฟอนต์ได้</p>')+'</section><section class="card"><h3>การตั้งค่าเงินสมทบ</h3><form id="settingsForm"><label>อัตราเงินสมทบต่อสัปดาห์ (บาท)</label><input class="field" name="contribution_amount" type="number" min="0" step="0.01" value="'+esc(v.contribution_amount||'0')+'" '+(admin?'':'disabled')+'><label>วันครบกำหนดชำระ</label><input class="field" value="ทุกวันพุธ" disabled><input type="hidden" name="contribution_due_day" value="3"><label>เวลาครบกำหนด</label><input class="field" name="contribution_due_time" type="time" value="'+esc(v.contribution_due_time||'23:59')+'" '+(admin?'':'disabled')+'><label>ค่าปรับต่อวัน (บาท)</label><input class="field" name="late_fee_per_day" type="number" min="5" max="5" step="0.01" value="5" readonly>'+ (admin?'<button class="primary">บันทึกการตั้งค่า</button>':'<p class="muted">บัญชีนี้สามารถดูการตั้งค่าได้เท่านั้น</p>')+'</form></section>');
 
  if(admin){
-  document.getElementById('pageContent').insertAdjacentHTML('beforeend','<section class="card" id="googleChatSettings"><h3>การแจ้งเตือน Google Chat</h3><p class="muted">ข้อความแจ้งเตือนและสรุปเงินสมทบจะส่งผ่าน Incoming Webhook ส่วนการ์ดธุรกรรม Cards V2 จะส่งผ่าน Google Chat App</p><div id="googleChatStatus" class="muted">กำลังตรวจสอบการตั้งค่า...</div><form id="googleChatForm"><label>Incoming Webhook URL (เก็บเป็นความลับ)</label><input class="field" type="password" name="webhook_url" autocomplete="off" placeholder="วาง Webhook URL เพื่อเพิ่มหรือเปลี่ยน"><label><input type="checkbox" name="clear_webhook" value="true"> ลบ Webhook ที่บันทึกไว้</label><hr><label>Google Chat Space (รูปแบบ spaces/รหัสห้อง)</label><input class="field" name="space_name" placeholder="spaces/AAAA..."><label>Google Cloud Service Account JSON (ใช้สำหรับ Cards V2)</label><textarea class="field" name="service_account_json" rows="5" autocomplete="off" placeholder="วางเนื้อหา Service Account JSON เพื่อเพิ่มหรือเปลี่ยน"></textarea><label><input type="checkbox" name="clear_card_app" value="true"> ลบการเชื่อมต่อ Cards V2</label><label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" name="enabled" value="true"> เปิดใช้งานการแจ้งเตือน Google Chat</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="primary" type="submit">บันทึกการเชื่อมต่อ</button><button class="action" type="button" id="testGoogleChat">ทดสอบการเชื่อมต่อ</button></div></form><small class="muted">Webhook URL และ Service Account JSON จะถูกเข้ารหัสก่อนจัดเก็บ และจะไม่แสดงกลับบนหน้าจอ</small></section>');
-  const gcForm=document.getElementById('googleChatForm'),gcStatus=document.getElementById('googleChatStatus');
-  try{const config=await api('/google-chat/config');gcForm.elements.enabled.checked=!!config.enabled;gcForm.elements.space_name.value=config.space_name||'';gcStatus.textContent='สถานะ: '+(config.enabled?'เปิดใช้งาน':'ปิดใช้งาน')+' · Webhook: '+(config.webhook_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')+' · Cards V2: '+(config.card_app_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')}catch(error){gcStatus.textContent=error.message}
-  gcForm.onsubmit=async event=>{event.preventDefault();const data=new FormData(gcForm),payload={enabled:gcForm.elements.enabled.checked,webhook_url:String(data.get('webhook_url')||''),service_account_json:String(data.get('service_account_json')||''),space_name:String(data.get('space_name')||''),clear_webhook:gcForm.elements.clear_webhook.checked,clear_card_app:gcForm.elements.clear_card_app.checked};try{const result=await api('/google-chat/config',{method:'POST',body:JSON.stringify(payload)});gcForm.elements.webhook_url.value='';gcForm.elements.service_account_json.value='';gcForm.elements.clear_webhook.checked=false;gcForm.elements.clear_card_app.checked=false;gcStatus.textContent='บันทึกแล้ว · Webhook: '+(result.webhook_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')+' · Cards V2: '+(result.card_app_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า');notify('บันทึกการเชื่อมต่อ Google Chat แล้ว')}catch(error){notify(error.message||'บันทึกการเชื่อมต่อไม่สำเร็จ','error')}};
-  document.getElementById('testGoogleChat').onclick=async event=>{const button=event.currentTarget;button.disabled=true;try{const result=await api('/google-chat/test',{method:'POST',body:JSON.stringify({})});notify('ส่งข้อความทดสอบแล้ว: '+result.sent.join(' และ '))}catch(error){notify(error.message||'ทดสอบการเชื่อมต่อไม่สำเร็จ','error')}finally{button.disabled=false}};
+  document.getElementById('pageContent').insertAdjacentHTML('beforeend','<section class="card" id="googleChatSettings"><h3>การแจ้งเตือน Google Chat</h3><p class="muted">การตั้งค่าการเชื่อมต่อทั้งหมดจัดการใน Cloudflare Worker → Settings → Variables and Secrets หน้านี้ไม่มีช่องกรอกหรือจัดเก็บข้อมูลลับ</p><div id="googleChatStatus" class="muted">กำลังตรวจสอบ Runtime Variables และ Secrets...</div><button class="primary" type="button" id="testGoogleChat">ทดสอบส่ง Google Chat</button><small class="muted">ระบบจะทดลองส่งข้อความผ่าน Incoming Webhook และทดลองส่งการ์ด Cards V2 ผ่าน Google Chat App ตามช่องทางที่ตั้งค่าไว้</small></section>');
+  const gcStatus=document.getElementById('googleChatStatus');
+  try{
+   const config=await api('/google-chat/config');
+   gcStatus.textContent='สถานะ Runtime: '+(config.enabled?'เปิดใช้งาน':'ปิดใช้งาน')+' · Webhook: '+(config.webhook_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')+' · Cards V2: '+(config.card_app_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')+(config.service_account_error?' · '+config.service_account_error:'');
+  }catch(error){gcStatus.textContent=error.message||'ไม่สามารถตรวจสอบการตั้งค่าได้'}
+  document.getElementById('testGoogleChat').onclick=async event=>{
+   const button=event.currentTarget;button.disabled=true;button.textContent='กำลังทดสอบการส่ง...';
+   try{
+    const result=await api('/google-chat/test',{method:'POST',body:JSON.stringify({})});
+    const success=(result.sent||[]).join(' และ '),failures=(result.errors||[]).join(' · ');
+    gcStatus.textContent=(success?'ส่งสำเร็จ: '+success:'')+(failures?' · ส่งไม่สำเร็จ: '+failures:'');
+    notify(result.ok?'ทดสอบส่ง Google Chat สำเร็จ: '+success:(success?'ส่งได้บางช่องทาง: '+success:'การทดสอบส่งไม่สำเร็จ')+(failures?' · '+failures:''),result.ok?'success':'error');
+   }catch(error){
+    gcStatus.textContent=error.message||'ทดสอบส่งไม่สำเร็จ';
+    notify(error.message||'ทดสอบส่ง Google Chat ไม่สำเร็จ','error');
+   }finally{button.disabled=false;button.textContent='ทดสอบส่ง Google Chat'}
+  };
  }
  const yearState=await api('/financial-years/state');
  const yearOptions=(yearState.years||[]).map(y=>{const current=Number(y.year)===Number(yearState.current_year),missingHistoricalArchive=Number(y.year)<Number(yearState.current_year)&&!y.has_archive,disabled=current||missingHistoricalArchive,label=current?'ปีที่ใช้งานอยู่':y.has_archive?'มีคลังข้อมูลย้อนหลัง':missingHistoricalArchive?'ไม่มีคลังย้อนหลัง — เผยแพร่ไม่ได้':'ปีใหม่ — เริ่มต้นข้อมูลใหม่';return '<option value="'+y.year+'" '+(disabled?'disabled':'')+'>'+y.year+' พ.ศ. — '+esc(label)+'</option>'}).join('');
@@ -1161,32 +1174,19 @@ async function ensureContributionSettledAt(env,period,userId,payments,asOf=isoBa
  }
  return debt;
 }
-async function googleChatCryptoKey(env){
- if(!env.GOOGLE_CHAT_ENCRYPTION_KEY)throw new Error('ยังไม่ได้ตั้งค่ากุญแจเข้ารหัส Google Chat');
- return crypto.subtle.importKey('raw',b64BytesToArray(env.GOOGLE_CHAT_ENCRYPTION_KEY),{name:'AES-GCM'},false,['encrypt','decrypt']);
-}
-async function encryptGoogleChatValue(env,value){
- const key=await googleChatCryptoKey(env),iv=crypto.getRandomValues(new Uint8Array(12)),plain=new TextEncoder().encode(String(value));
- const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);
- return 'v1.'+bytesToB64(iv)+'.'+bytesToB64(new Uint8Array(cipher));
-}
-async function decryptGoogleChatValue(env,value){
- if(!value)return '';
- const parts=String(value).split('.');
- if(parts.length!==3||parts[0]!=='v1')throw new Error('ข้อมูลการเชื่อมต่อ Google Chat ไม่ถูกต้อง');
- const key=await googleChatCryptoKey(env),plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64BytesToArray(parts[1])},key,b64BytesToArray(parts[2]));
- return new TextDecoder().decode(plain);
-}
-async function getGoogleChatConfig(env){
- const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('google_chat_enabled','google_chat_webhook_enc','google_chat_service_account_enc','google_chat_space_name')").all();
- const values=Object.fromEntries((rows.results||[]).map(row=>[row.key,row.value]));
- const [webhookUrl,serviceAccountJson]=await Promise.all([
-  values.google_chat_webhook_enc?decryptGoogleChatValue(env,values.google_chat_webhook_enc):'',
-  values.google_chat_service_account_enc?decryptGoogleChatValue(env,values.google_chat_service_account_enc):''
- ]);
- let serviceAccount=null;
- if(serviceAccountJson)try{serviceAccount=JSON.parse(serviceAccountJson)}catch(_){}
- return {enabled:values.google_chat_enabled==='1',webhookUrl,serviceAccount,spaceName:String(values.google_chat_space_name||'')};
+function getGoogleChatConfig(env){
+ const enabled=['true','1','yes','on'].includes(String(env.GOOGLE_CHAT_ENABLED||'').trim().toLowerCase());
+ const webhookUrl=String(env.GOOGLE_CHAT_WEBHOOK_URL||'').trim();
+ const serviceAccountText=String(env.GOOGLE_CHAT_SERVICE_ACCOUNT_JSON||'').trim();
+ const spaceName=String(env.GOOGLE_CHAT_SPACE_NAME||'').trim();
+ let serviceAccount=null,serviceAccountError=null;
+ if(serviceAccountText){
+  try{serviceAccount=JSON.parse(serviceAccountText)}catch(_){serviceAccountError='GOOGLE_CHAT_SERVICE_ACCOUNT_JSON ต้องเป็น JSON ที่ถูกต้อง'}
+  if(serviceAccount&&(serviceAccount.type!=='service_account'||!serviceAccount.client_email||!serviceAccount.private_key)){
+   serviceAccount=null;serviceAccountError='Service Account ต้องมี type, client_email และ private_key';
+  }
+ }
+ return {enabled,webhookUrl,serviceAccount,serviceAccountError,spaceName};
 }
 function validateGoogleWebhook(value){
  let url;try{url=new URL(String(value||''))}catch(_){return false}
@@ -1231,7 +1231,7 @@ function googleChatText(title,lines){
  return '*'+title+'*\n'+(lines||[]).map(line=>'• '+String(line)).join('\n')+'\n\n_SSFInance | ระบบการเงินสาขาสังคม_';
 }
 async function sendGoogleChat(env,{mode='text',title='แจ้งเตือนระบบ',subtitle='',fields=[],text='',color=null}={}){
- const config=await getGoogleChatConfig(env);
+ const config=getGoogleChatConfig(env);
  if(!config.enabled)return {sent:false,reason:'disabled'};
  const cardMode=mode==='card';
  if(cardMode&&config.serviceAccount&&config.spaceName){
@@ -2075,57 +2075,36 @@ if(url.pathname==='/api/reports.csv'&&request.method==='GET'){if(!['super_admin'
  return new Response('\\uFEFF'+lines.join('\\r\\n'),{headers:{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="ssfinance-report-'+year+'.csv"','cache-control':'no-store'}});
 }
 if(url.pathname==='/api/google-chat/config'&&request.method==='GET'){
- if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการการเชื่อมต่อ Google Chat ได้'},403);
- const config=await getGoogleChatConfig(env);
- return json({enabled:config.enabled,webhook_configured:!!config.webhookUrl,card_app_configured:!!(config.serviceAccount&&config.spaceName),space_name:config.spaceName||''});
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ตรวจสอบการเชื่อมต่อได้'},403);
+ const config=getGoogleChatConfig(env);
+ return json({enabled:config.enabled,webhook_configured:!!config.webhookUrl,card_app_configured:!!(config.serviceAccount&&config.spaceName),space_configured:!!config.spaceName,service_account_error:config.serviceAccountError||null});
 }
 if(url.pathname==='/api/google-chat/config'&&request.method==='POST'){
- if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการการเชื่อมต่อ Google Chat ได้'},403);
- const v=await request.json(),enabled=v.enabled===true||String(v.enabled)==='true',webhook=String(v.webhook_url||'').trim(),serviceText=String(v.service_account_json||'').trim(),space=String(v.space_name||'').trim();
- if(webhook&&!validateGoogleWebhook(webhook))return json({message:'Webhook URL ไม่ถูกต้อง กรุณาใช้ URL จาก Google Chat Incoming Webhook'},400);
- let service=null;
- if(serviceText){
-  if(serviceText.length>20000)return json({message:'ไฟล์ Service Account มีขนาดใหญ่เกินกำหนด'},400);
-  try{service=JSON.parse(serviceText)}catch(_){return json({message:'ข้อมูล Service Account JSON ไม่ถูกต้อง'},400)}
-  if(service.type!=='service_account'||!service.client_email||!service.private_key)return json({message:'ต้องเป็น Google Cloud Service Account JSON ที่มี client_email และ private_key'},400);
-  if(!/^.+@.+\.iam\.gserviceaccount\.com$/.test(String(service.client_email)))return json({message:'อีเมล Service Account ไม่ถูกต้อง'},400);
- }
- if(service&&(!/^spaces\/[A-Za-z0-9_-]+$/.test(space)))return json({message:'กรุณาระบุ Google Chat Space ในรูปแบบ spaces/รหัสห้อง'},400);
- const existingConfig=await getGoogleChatConfig(env);
- const nextWebhook=v.clear_webhook===true?'':(webhook||existingConfig.webhookUrl);
- const nextService=v.clear_card_app===true?null:(service||existingConfig.serviceAccount);
- const nextSpace=v.clear_card_app===true?'':(space||existingConfig.spaceName);
- if(enabled&&!nextWebhook&&!(nextService&&nextSpace))return json({message:'กรุณาตั้งค่า Incoming Webhook หรือ Google Chat App อย่างน้อย 1 ช่องทางก่อนเปิดใช้งาน'},400);
- const updates=[];
- if(v.clear_webhook===true)updates.push(['google_chat_webhook_enc','']);
- else if(webhook)updates.push(['google_chat_webhook_enc',await encryptGoogleChatValue(env,webhook)]);
- if(v.clear_card_app===true){updates.push(['google_chat_service_account_enc',''],['google_chat_space_name',''])}
- else{
-  if(service)updates.push(['google_chat_service_account_enc',await encryptGoogleChatValue(env,JSON.stringify(service))]);
-  if(space){if(!/^spaces\/[A-Za-z0-9_-]+$/.test(space))return json({message:'ชื่อห้อง Google Chat ไม่ถูกต้อง'},400);updates.push(['google_chat_space_name',space])}
- }
- updates.push(['google_chat_enabled',enabled?'1':'0']);
- for(const [key,value] of updates)await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,value).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','google_chat',JSON.stringify({enabled,webhook_configured:!!webhook||undefined,card_app_configured:!!service||undefined,space_name:space||undefined,cleared_webhook:v.clear_webhook===true,cleared_card_app:v.clear_card_app===true})).run();
- const config=await getGoogleChatConfig(env);
- return json({ok:true,enabled:config.enabled,webhook_configured:!!config.webhookUrl,card_app_configured:!!(config.serviceAccount&&config.spaceName),space_name:config.spaceName||''});
+ return json({message:'การตั้งค่า Google Chat ต้องทำใน Cloudflare Worker > Settings > Variables and Secrets เท่านั้น'},410);
 }
 if(url.pathname==='/api/google-chat/test'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ทดสอบการเชื่อมต่อได้'},403);
- const config=await getGoogleChatConfig(env),sent=[];
+ const config=getGoogleChatConfig(env),sent=[],errors=[];
  if(config.webhookUrl){
-  await postGoogleWebhook(config.webhookUrl,{text:'*SSFinance | ทดสอบการเชื่อมต่อ Google Chat*\nระบบสามารถส่งข้อความแจ้งเตือนแบบจัดรูปแบบได้แล้ว'});
-  sent.push('ข้อความจัดรูปแบบ (Webhook)');
+  try{
+   if(!validateGoogleWebhook(config.webhookUrl))throw new Error('GOOGLE_CHAT_WEBHOOK_URL ไม่ใช่ Incoming Webhook URL ที่ถูกต้อง');
+   await postGoogleWebhook(config.webhookUrl,{text:'*SSFinance | ทดสอบการเชื่อมต่อ Google Chat*\\nระบบสามารถส่งข้อความแจ้งเตือนแบบจัดรูปแบบได้แล้ว'});
+   sent.push('ข้อความจัดรูปแบบ (Incoming Webhook)');
+  }catch(error){errors.push('Incoming Webhook: '+String(error?.message||error))}
  }
  if(config.serviceAccount&&config.spaceName){
-  await postGoogleChatApp(config.serviceAccount,config.spaceName,{cardsV2:[{cardId:'ssfinance-test',card:{header:{title:'SSFinance | ทดสอบ Google Chat Cards V2',subtitle:'การเชื่อมต่อพร้อมใช้งาน'},sections:[{widgets:[{decoratedText:{topLabel:'สถานะ',text:'<b>เชื่อมต่อ Google Chat App สำเร็จ</b>'}},{textParagraph:{text:'ระบบพร้อมส่งการแจ้งเตือนธุรกรรมสำคัญ'}}]}]}}]});
-  sent.push('การ์ดธุรกรรม (Cards V2)');
- }
- if(!sent.length)return json({message:'กรุณาตั้งค่า Incoming Webhook หรือ Google Chat App และเปิดใช้งานก่อน'},400);
- return json({ok:true,sent});
+  try{
+   await postGoogleChatApp(config.serviceAccount,config.spaceName,{cardsV2:[{cardId:'ssfinance-test',card:{header:{title:'SSFinance | ทดสอบ Google Chat Cards V2',subtitle:'การเชื่อมต่อพร้อมใช้งาน'},sections:[{widgets:[{decoratedText:{topLabel:'สถานะ',text:'<b>เชื่อมต่อ Google Chat App สำเร็จ</b>'}},{textParagraph:{text:'ระบบพร้อมส่งการแจ้งเตือนธุรกรรมสำคัญ'}}]}]}}]});
+   sent.push('การ์ดธุรกรรม (Cards V2)');
+  }catch(error){errors.push('Cards V2: '+String(error?.message||error))}
+ }else if(config.serviceAccountError){errors.push(config.serviceAccountError)}
+ if(!config.webhookUrl&&!config.serviceAccount&&!config.serviceAccountError)return json({ok:false,message:'ยังไม่ได้กำหนด GOOGLE_CHAT_WEBHOOK_URL หรือ GOOGLE_CHAT_SERVICE_ACCOUNT_JSON ใน Cloudflare Runtime Secrets'},400);
+ if(config.serviceAccount&&!config.spaceName)errors.push('ยังไม่ได้กำหนด GOOGLE_CHAT_SPACE_NAME ใน Cloudflare Runtime Variables');
+ if(!sent.length)return json({ok:false,sent,errors},502);
+ return json({ok:errors.length===0,sent,errors});
 }
 if(url.pathname==='/api/settings'&&request.method==='GET'){if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดูการตั้งค่าระบบ'},403);
- const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key NOT LIKE 'google_chat_%_enc' AND key NOT IN ('google_chat_enabled','google_chat_space_name')").all();return json({settings:Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]))});
+ const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key NOT LIKE 'google_chat_%'").all();return json({settings:Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]))});
 }
 if(url.pathname==='/api/settings/logo'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์เปลี่ยนโลโก้'},403);
