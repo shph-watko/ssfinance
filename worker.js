@@ -1135,8 +1135,10 @@ if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  for(const item of linked.results||[]){try{const details=JSON.parse(item.details||'{}');if(details.transaction_id===id)relatedRequests.push(item.entity_id)}catch(_){}}
  for(const requestId of relatedRequests){
   const requestRow=await env.DB.prepare('SELECT proof_key,payment_proof_key FROM reimbursement_requests WHERE id=?').bind(requestId).first();
-  for(const key of [requestRow?.proof_key,requestRow?.payment_proof_key].filter(Boolean))try{await env.FILES.delete(key)}catch(_){}
+  const reimbursementAttachments=await env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_type='reimbursement' AND entity_id=?").bind(requestId).all();
+  for(const key of [requestRow?.proof_key,requestRow?.payment_proof_key,...(reimbursementAttachments.results||[]).map(x=>x.object_key)].filter(Boolean))try{await env.FILES.delete(key)}catch(_){}
   await env.DB.batch([
+   env.DB.prepare("DELETE FROM file_attachments WHERE entity_type='reimbursement' AND entity_id=?").bind(requestId),
    env.DB.prepare('DELETE FROM reimbursement_approvals WHERE request_id=?').bind(requestId),
    env.DB.prepare("DELETE FROM audit_logs WHERE entity='reimbursement' AND entity_id=?").bind(requestId),
    env.DB.prepare('DELETE FROM reimbursement_requests WHERE id=?').bind(requestId)
@@ -1430,14 +1432,20 @@ if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
  if(!r)return json({message:'ไม่พบคำขอเบิกจ่าย'},404);
  const audit=await env.DB.prepare("SELECT details FROM audit_logs WHERE entity='reimbursement' AND entity_id=? AND action='pay'").bind(id).all();
  let transactionIds=[];for(const row of audit.results||[])try{const details=JSON.parse(row.details||'{}');if(details.transaction_id)transactionIds.push(details.transaction_id)}catch(_){}
- const files=[r.proof_key,r.payment_proof_key].filter(Boolean);
- for(const key of files)try{await env.FILES.delete(key)}catch(_){}
+ const reimbursementAttachments=await env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_type='reimbursement' AND entity_id=?").bind(id).all();
+ const files=[r.proof_key,r.payment_proof_key,...(reimbursementAttachments.results||[]).map(x=>x.object_key)];
+ for(const key of files.filter(Boolean))try{await env.FILES.delete(key)}catch(_){}
  for(const transactionId of transactionIds){
   const tx=await env.DB.prepare('SELECT proof_key FROM transactions WHERE id=?').bind(transactionId).first();
-  if(tx?.proof_key&&!files.includes(tx.proof_key))try{await env.FILES.delete(tx.proof_key)}catch(_){}
-  await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(transactionId).run();
+  const txFiles=await env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_type='transaction' AND entity_id=?").bind(transactionId).all();
+  for(const key of [tx?.proof_key,...(txFiles.results||[]).map(x=>x.object_key)].filter(Boolean))if(!files.includes(key))try{await env.FILES.delete(key)}catch(_){}
+  await env.DB.batch([
+   env.DB.prepare("DELETE FROM file_attachments WHERE entity_type='transaction' AND entity_id=?").bind(transactionId),
+   env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(transactionId)
+  ]);
  }
  await env.DB.batch([
+  env.DB.prepare("DELETE FROM file_attachments WHERE entity_type='reimbursement' AND entity_id=?").bind(id),
   env.DB.prepare('DELETE FROM reimbursement_approvals WHERE request_id=?').bind(id),
   env.DB.prepare("DELETE FROM audit_logs WHERE entity='reimbursement' AND entity_id=?").bind(id),
   env.DB.prepare('DELETE FROM reimbursement_requests WHERE id=?').bind(id)
