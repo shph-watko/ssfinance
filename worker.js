@@ -649,10 +649,10 @@ async function renderSettings(){
    const configs={
     projects:{heads:['โครงการ','รายละเอียด','งบประมาณ','สถานะ'],cells:x=>[esc(x.name),esc(x.description||'-'),money(x.budget_amount),esc(x.status)]},
     documents:{heads:['ชื่อเอกสาร','หมวดหมู่','ผู้อัปโหลด','ไฟล์'],cells:x=>[esc(x.title),esc(x.category),esc(x.uploaded_by),'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=documents&id='+encodeURIComponent(x.id)+'">เปิดไฟล์</a>']},
-    transactions:{heads:['วันที่','รายการ','ประเภท','จำนวนเงิน','บัญชี','หลักฐาน'],cells:x=>[esc(x.transaction_date),esc(x.description),esc(x.type),money(x.amount),esc(x.account_id),x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=transactions&id='+encodeURIComponent(x.id)+'">เปิดหลักฐาน</a>':'—']},
+    transactions:{heads:['วันที่','รายการ','ประเภท','จำนวนเงิน','บัญชี','หลักฐาน'],cells:x=>[esc(x.transaction_date),esc(x.description),esc(x.type),money(x.amount),esc(x.account_id),(x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=transactions&id='+encodeURIComponent(x.id)+'">ไฟล์ 1</a>':'')+(x.extra_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=transactions&id='+encodeURIComponent(x.id)+'&attachment_id='+encodeURIComponent(file.id)+'">ไฟล์ '+(index+(x.proof_key?2:1))+'</a>').join('')||'—']},
     contribution_periods:{heads:['รอบ','วันที่เริ่ม','ครบกำหนด','จำนวนเงิน'],cells:x=>[esc(x.title),esc(x.week_start),esc(x.due_at),money(x.amount)]},
     contributions:{heads:['สมาชิก','จำนวนเงิน','สถานะ','หลักฐาน'],cells:x=>[esc(x.user_id),money(x.amount),esc(x.status),x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=contributions&id='+encodeURIComponent(x.id)+'">เปิดหลักฐาน</a>':'—']},
-    reimbursements:{heads:['ผู้ขอ','วัตถุประสงค์','วันที่','จำนวนเงิน','สถานะ','หลักฐาน'],cells:x=>[esc(x.requester_id),esc(x.purpose),esc(x.requested_date),money(x.amount),esc(x.status),(x.proof_key||x.payment_proof_key)?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'">เปิดหลักฐาน</a>':'—']},
+    reimbursements:{heads:['ผู้ขอ','วัตถุประสงค์','วันที่','จำนวนเงิน','สถานะ','หลักฐาน'],cells:x=>[esc(x.requester_id),esc(x.purpose),esc(x.requested_date),money(x.amount),esc(x.status),(x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'">เอกสารคำขอ 1</a>':'')+(x.extra_request_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&attachment_id='+encodeURIComponent(file.id)+'">เอกสารคำขอ '+(index+(x.proof_key?2:1))+'</a>').join('')+(x.payment_proof_key?' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment">หลักฐานจ่าย 1</a>':'')+(x.extra_payment_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment&attachment_id='+encodeURIComponent(file.id)+'">หลักฐานจ่าย '+(index+(x.payment_proof_key?2:1))+'</a>').join('')||'—']},
     bank_accounts:{heads:['ธนาคาร','ชื่อบัญชี','เลขบัญชี','วัตถุประสงค์','ยอดตั้งต้น'],cells:x=>[esc(x.bank_name),esc(x.account_name),esc(x.account_number),esc(x.purpose),money(x.opening_balance)]},reimbursement_approvals:{heads:['คำขอ','ผู้ดำเนินการ','ขั้นตอน','ผล','วันที่'],cells:x=>[esc(x.request_id),esc(x.actor_id),esc(x.stage),esc(x.decision),esc(x.created_at)]},audit:{heads:['ผู้ใช้','การดำเนินการ','รายการ','รหัส','วันที่'],cells:x=>[esc(x.user_id||'-'),esc(x.action),esc(x.entity),esc(x.entity_id||'-'),esc(x.created_at)]},users:{heads:['ชื่อผู้ใช้','ชื่อที่แสดง','รหัสสมาชิก','สิทธิ์','สถานะ'],cells:x=>[esc(x.username),esc(x.display_name),esc(x.student_id||'-'),esc(x.role),x.active?'ใช้งาน':'ปิดใช้งาน']}
    };
    const cfg=configs[resource],rows=items.map(x=>'<tr>'+cfg.cells(x).map(v=>'<td>'+v+'</td>').join('')+'</tr>');
@@ -994,6 +994,9 @@ if(url.pathname==='/api/financial-years/archive-items'&&request.method==='GET'){
  const archive=await env.DB.prepare('SELECT archive_key,checksum FROM financial_year_archives WHERE year=?').bind(year).first();if(!archive)return json({items:[],message:'ยังไม่มีคลังข้อมูลของปีนี้'},404);
  const decoded=await decodeYearArchive(env,archive.archive_key);if(!decoded||decoded.checksum!==archive.checksum)return json({message:'ตรวจสอบความถูกต้องของคลังข้อมูลไม่ผ่าน'},500);
  let rows=resource==='users'?(decoded.data.users_snapshot||[]):(decoded.data.tables?.[tableName]||[]);
+ const archivedFiles=decoded.data.tables?.file_attachments||[];
+ if(resource==='transactions')rows=rows.map(row=>({...row,extra_proofs:archivedFiles.filter(file=>file.entity_type==='transaction'&&file.entity_id===row.id&&file.field==='proof').map(file=>({id:file.id,name:file.file_name}))}));
+ if(resource==='reimbursements')rows=rows.map(row=>({...row,extra_request_proofs:archivedFiles.filter(file=>file.entity_type==='reimbursement'&&file.entity_id===row.id&&file.field==='request_proof').map(file=>({id:file.id,name:file.file_name})),extra_payment_proofs:archivedFiles.filter(file=>file.entity_type==='reimbursement'&&file.entity_id===row.id&&file.field==='payment_proof').map(file=>({id:file.id,name:file.file_name}))}));
  if(resource==='projects'&&u.role==='member')rows=rows.filter(x=>x.owner_id===u.id);
  if(resource==='documents'&&u.role==='member')rows=rows.filter(x=>x.uploaded_by===u.id);
  if(resource==='contributions'&&u.role==='member')rows=rows.filter(x=>x.user_id===u.id);
@@ -1012,10 +1015,17 @@ if(url.pathname==='/api/financial-years/archive-file'&&request.method==='GET'){
  if(resource==='documents'&&u.role==='member'&&row.uploaded_by!==u.id)return json({message:'ไม่มีสิทธิ์ดูไฟล์นี้'},403);
  if(resource==='contributions'&&u.role==='member'&&row.user_id!==u.id)return json({message:'ไม่มีสิทธิ์ดูไฟล์นี้'},403);
  if(resource==='reimbursements'&&u.role==='member'&&row.requester_id!==u.id)return json({message:'ไม่มีสิทธิ์ดูไฟล์นี้'},403);
- const key=resource==='documents'?row.object_key:resource==='transactions'?row.proof_key:resource==='contributions'?row.proof_key:row.proof_key||row.payment_proof_key;
+ const attachmentId=url.searchParams.get('attachment_id'),kind=url.searchParams.get('kind')==='payment'?'payment_proof':'request_proof';
+ let key=resource==='documents'?row.object_key:resource==='transactions'?row.proof_key:resource==='contributions'?row.proof_key:kind==='payment_proof'?row.payment_proof_key:row.proof_key,contentType=null,fileName='หลักฐาน';
+ if(attachmentId){
+  const expectedType=resource==='transactions'?'transaction':resource==='reimbursements'?'reimbursement':'',allowedFields=resource==='transactions'?['proof']:resource==='reimbursements'?['request_proof','payment_proof']:[];
+  const attachment=(decoded.data.tables?.file_attachments||[]).find(file=>file.id===attachmentId&&file.entity_type===expectedType&&file.entity_id===row.id&&allowedFields.includes(file.field)&&(resource!=='reimbursements'||file.field===kind));
+  if(!attachment)return json({message:'ไม่พบไฟล์แนบในคลังข้อมูล'},404);
+  key=attachment.object_key;contentType=attachment.content_type;fileName=attachment.file_name||fileName;
+ }
  if(!key)return json({message:'รายการนี้ไม่มีไฟล์หลักฐาน'},404);
  const object=await env.FILES.get(key);if(!object)return json({message:'ไม่พบไฟล์หลักฐานในคลังไฟล์'},404);
- return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff','content-disposition':'inline'}});
+ return new Response(object.body,{headers:{'content-type':contentType||object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff','content-disposition':"inline; filename*=UTF-8''"+encodeURIComponent(fileName)}});
 }
 if(url.pathname==='/api/financial-years/import'&&request.method==='POST'){
  const v=await request.json(),year=Number(v.year),resource=String(v.resource||''),recordId=String(v.record_id||'');
