@@ -1233,19 +1233,24 @@ function googleChatText(title,lines){
 async function sendGoogleChat(env,{mode='text',title='แจ้งเตือนระบบ',subtitle='',fields=[],text='',color=null}={}){
  const config=getGoogleChatConfig(env);
  if(!config.enabled)return {sent:false,reason:'disabled'};
+ const webhookValid=!!config.webhookUrl&&validateGoogleWebhook(config.webhookUrl);
+ const chatAppValid=!!(config.serviceAccount&&config.spaceName);
  const cardMode=mode==='card';
- if(cardMode&&config.serviceAccount&&config.spaceName){
+ if(cardMode&&chatAppValid){
   try{return {sent:true,channel:'cardsV2',response:await postGoogleChatApp(config.serviceAccount,config.spaceName,googleChatCard(title,subtitle,fields,color))}}
-  catch(error){if(!config.webhookUrl)throw error;console.error('Google Chat card delivery failed; using webhook text fallback',{message:error.message})}
+  catch(error){if(!webhookValid)throw error;console.error('Google Chat card delivery failed; using webhook text fallback',{message:error.message})}
  }
- if(config.webhookUrl){
+ if(webhookValid){
   await postGoogleWebhook(config.webhookUrl,{text:text||googleChatText(title,fields.map(f=>f.label+': '+f.value))});
   return {sent:true,channel:'webhook-text'};
  }
- if(config.serviceAccount&&config.spaceName){
+ if(chatAppValid){
   await postGoogleChatApp(config.serviceAccount,config.spaceName,{text:text||googleChatText(title,fields.map(f=>f.label+': '+f.value))});
   return {sent:true,channel:'chat-app-text'};
  }
+ if(config.webhookUrl)throw new Error('GOOGLE_CHAT_WEBHOOK_URL ไม่ใช่ Incoming Webhook URL ที่ถูกต้อง');
+ if(config.serviceAccountError)throw new Error(config.serviceAccountError);
+ if(config.serviceAccount&&!config.spaceName)throw new Error('ยังไม่ได้กำหนด GOOGLE_CHAT_SPACE_NAME');
  return {sent:false,reason:'not_configured'};
 }
 function notifyGoogleChat(env,ctx,message){
