@@ -1327,13 +1327,21 @@ export default {async scheduled(controller,env,ctx){
  try{
   if(await yearSetting(env,'year_switch_lock',''))return;
   const cron=String(controller?.cron||'');
-  if(cron==='0 2 * * *'){await sendContributionReminders(env,'09:00')}
-  if(cron==='0 12 * * *'){await sendContributionReminders(env,'19:00');return}
+  if(cron!=='0 2,12 * * *')return;
+  const local=new Date(Number(controller?.scheduledTime||Date.now())+7*60*60*1000);
+  const hour=local.getUTCHours();
+  if(hour===9){
+   await sendContributionReminders(env,'09:00');
+   if(local.getUTCDay()!==1)return;
+  }else if(hour===19){
+   await sendContributionReminders(env,'19:00');
+   return;
+  }else return;
   const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_time','late_fee_per_day')").all();
   const settings=Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]));
   const amount=Math.round(Number(settings.contribution_amount||0)*100);
   if(!Number.isSafeInteger(amount)||amount<=0)return;
-  const local=new Date(Date.now()+7*60*60*1000),activeYear=Number(await yearSetting(env,'current_financial_year',String(local.getUTCFullYear()+543)));
+  const activeYear=Number(await yearSetting(env,'current_financial_year',String(local.getUTCFullYear()+543)));
   if(activeYear!==local.getUTCFullYear()+543)return;
   if(local.getUTCDay()!==1)return;
   const date=[local.getUTCFullYear(),String(local.getUTCMonth()+1).padStart(2,'0'),String(local.getUTCDate()).padStart(2,'0')].join('-');
