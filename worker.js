@@ -1194,7 +1194,7 @@ async function getGoogleChatAddonJwks(){
  const data=await response.json();
  if(!Array.isArray(data.keys)||!data.keys.length)throw new Error('ไม่พบกุญแจสาธารณะสำหรับตรวจสอบ Google Chat');
  googleChatAddonJwksCache=data;
- googleChatAddonJwksExpires=Date.now()+Math.min(Number(response.headers.get('cache-control')?.match(/max-age=(\\d+)/)?.[1]||3600),3600)*1000;
+ googleChatAddonJwksExpires=Date.now()+Math.min(Number(response.headers.get('cache-control')?.match(/max-age=(\d+)/)?.[1]||3600),3600)*1000;
  return data;
 }
 async function verifyGoogleChatAddonRequest(request){
