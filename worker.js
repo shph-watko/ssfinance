@@ -977,7 +977,7 @@ if(url.pathname==='/api/accounts'&&request.method==='GET'){
  const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543)));
  const safeYear=Number.isInteger(activeYear)&&activeYear>=2400&&activeYear<=2700?activeYear:new Date().getFullYear()+543;
  const end=String(safeYear-543+1)+'-01-01';
- const rows=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose,a.opening_balance+COALESCE(SUM(CASE WHEN t.type IN ('income','contribution','transfer_in') THEN t.amount WHEN t.type IN ('expense','transfer_out') THEN -t.amount ELSE 0 END),0) balance FROM bank_accounts a LEFT JOIN transactions t ON t.account_id=a.id AND t.transaction_date<? WHERE a.active=1 GROUP BY a.id ORDER BY a.created_at").bind(end).all();
+ const rows=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose,a.transfer_role,a.color,a.opening_balance+COALESCE(SUM(CASE WHEN t.type IN ('income','contribution','transfer_in') THEN t.amount WHEN t.type IN ('expense','transfer_out') THEN -t.amount ELSE 0 END),0) balance FROM bank_accounts a LEFT JOIN transactions t ON t.account_id=a.id AND t.transaction_date<? WHERE a.active=1 GROUP BY a.id ORDER BY a.created_at").bind(end).all();
  return json({items:rows.results||[]});
 }
 if(url.pathname==='/api/accounts'&&request.method==='POST'){
@@ -985,23 +985,42 @@ if(url.pathname==='/api/accounts'&&request.method==='POST'){
  const v=await request.json(),bank=String(v.bank_name||'').trim(),name=String(v.account_name||'').trim(),number=String(v.account_number||'').replace(/\s+/g,''),purpose=String(v.purpose||'').trim(),opening=Math.round(Number(v.opening_balance||0)*100);
  if(!bank||!name||!number||!/^[0-9-]{6,30}$/.test(number)||!purpose||!Number.isSafeInteger(opening)||opening<0)return json({message:'กรุณาตรวจสอบข้อมูลบัญชีธนาคาร'},400);
  const id=crypto.randomUUID();
- await env.DB.prepare('INSERT INTO bank_accounts(id,bank_name,account_name,account_number,purpose,opening_balance) VALUES(?,?,?,?,?,?)').bind(id,bank,name,number,purpose,opening).run();
+ await env.DB.prepare('INSERT INTO bank_accounts(id,bank_name,account_name,account_number,purpose,opening_balance,transfer_role,color) VALUES(?,?,?,?,?,?,?,?)').bind(id,bank,name,number,purpose,opening,['treasurer','vice_president'].includes(v.transfer_role)?v.transfer_role:'treasurer',/^#[0-9a-fA-F]{6}$/.test(String(v.color||''))?String(v.color):'#3768b1').run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','bank_account',id,JSON.stringify({bank_name:bank,account_name:name,account_number:number,purpose,opening_balance:opening})).run();
  return json({ok:true,id});
 }
 if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์แก้ไขข้อมูลบัญชีธนาคาร'},403);
- const v=await request.json(),id=String(v.id||''),bank=String(v.bank_name||'').trim(),name=String(v.account_name||'').trim(),number=String(v.account_number||'').replace(/\s+/g,''),purpose=String(v.purpose||'').trim();
- if(!id||!bank||!name||!number||!/^[0-9-]{6,30}$/.test(number)||!purpose)return json({message:'กรุณาตรวจสอบข้อมูลบัญชีธนาคาร'},400);
- const old=await env.DB.prepare('SELECT id,bank_name,account_name,account_number,purpose FROM bank_accounts WHERE id=? AND active=1').bind(id).first();
+ const v=await request.json(),id=String(v.id||'');
+ if(!id)return json({message:'ไม่พบรหัสบัญชี'},400);
+ const old=await env.DB.prepare('SELECT id,bank_name,account_name,account_number,purpose,transfer_role,color,opening_balance FROM bank_accounts WHERE id=? AND active=1').bind(id).first();
  if(!old)return json({message:'ไม่พบบัญชีธนาคาร'},404);
- await env.DB.prepare('UPDATE bank_accounts SET bank_name=?,account_name=?,account_number=?,purpose=? WHERE id=?').bind(bank,name,number,purpose,id).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','bank_account',id,JSON.stringify({before:old,after:{bank_name:bank,account_name:name,account_number:number,purpose}})).run();
+ const bank=String(v.bank_name??old.bank_name).trim(),name=String(v.account_name??old.account_name).trim(),number=String(v.account_number??old.account_number).replace(/\s+/g,''),purpose=String(v.purpose??old.purpose).trim(),transferRole=String(v.transfer_role??old.transfer_role??'treasurer'),color=String(v.color??old.color??'#3768b1');
+ if(!bank||!name||!number||!/^[0-9-]{6,30}$/.test(number)||!purpose||!['treasurer','vice_president'].includes(transferRole)||!/^#[0-9a-fA-F]{6}$/.test(color))return json({message:'กรุณาตรวจสอบข้อมูลบัญชีธนาคาร'},400);
+ let opening=Number(old.opening_balance);
+ if(v.balance!==undefined){
+  const target=Math.round(Number(v.balance)*100);
+  if(!Number.isSafeInteger(target))return json({message:'ยอดคงเหลือไม่ถูกต้อง'},400);
+  const net=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) net FROM transactions WHERE account_id=?").bind(id).first();
+  opening=target-Number(net?.net||0);
+  if(!Number.isSafeInteger(opening))return json({message:'ยอดคงเหลือเกินขอบเขตที่รองรับ'},400);
+ }
+ await env.DB.prepare('UPDATE bank_accounts SET bank_name=?,account_name=?,account_number=?,purpose=?,transfer_role=?,color=?,opening_balance=? WHERE id=?').bind(bank,name,number,purpose,transferRole,color,opening,id).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','bank_account',id,JSON.stringify({before:old,after:{bank_name:bank,account_name:name,account_number:number,purpose,transfer_role:transferRole,color,opening_balance:opening,balance:v.balance??null}})).run();
  return json({ok:true});
 }
 if(url.pathname==='/api/transactions'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูรายการการเงินทั้งหมด'},403);const rows=await env.DB.prepare('SELECT t.*,a.bank_name FROM transactions t JOIN bank_accounts a ON a.id=t.account_id ORDER BY t.transaction_date DESC,t.created_at DESC LIMIT 200').all();return json({items:rows.results||[]})}
 if(url.pathname==='/api/summary'){if(['member','vice_president'].includes(u.role))return json({balance:0,income:0,expense:0,contributions:0,monthlyIncome:Array(12).fill(0),monthlyExpense:Array(12).fill(0)});const now=new Date(),activeYear=Number(await yearSetting(env,'current_financial_year',String(now.getFullYear()+543)))-543,month=String(activeYear)+'-'+String(now.getMonth()+1).padStart(2,'0');const r=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) net,COALESCE(SUM(CASE WHEN type='income' AND substr(transaction_date,1,7)=? THEN amount ELSE 0 END),0) income,COALESCE(SUM(CASE WHEN type='expense' AND substr(transaction_date,1,7)=? THEN amount ELSE 0 END),0) expense,COALESCE(SUM(CASE WHEN type='contribution' AND substr(transaction_date,1,7)=? THEN amount ELSE 0 END),0) contributions FROM transactions").bind(month,month,month).first();const opening=await env.DB.prepare('SELECT COALESCE(SUM(opening_balance),0) v FROM bank_accounts WHERE active=1').first();const monthly=await env.DB.prepare("SELECT substr(transaction_date,6,2) m,SUM(CASE WHEN type='income' THEN amount ELSE 0 END) i,SUM(CASE WHEN type='expense' THEN amount ELSE 0 END) e FROM transactions WHERE substr(transaction_date,1,4)=? GROUP BY m").bind(String(activeYear)).all();const mi=Array(12).fill(0),me=Array(12).fill(0);for(const x of monthly.results||[]){mi[Number(x.m)-1]=x.i/100;me[Number(x.m)-1]=x.e/100}return json({balance:(r.net||0)+(opening.v||0),income:r.income,expense:r.expense,contributions:r.contributions,monthlyIncome:mi,monthlyExpense:me})}
 
+if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบรายการการเงินได้'},403);
+ const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,proof_key FROM transactions WHERE id=?').bind(id).first();
+ if(!row)return json({message:'ไม่พบรายการทางการเงิน'},404);
+ if(row.proof_key)try{await env.FILES.delete(row.proof_key)}catch(_){}
+ await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(id).run();
+ await env.DB.prepare("DELETE FROM audit_logs WHERE entity='transaction' AND entity_id=?").bind(id).run();
+ return json({ok:true});
+}
 if(url.pathname==='/api/transactions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดำเนินการ'},403);
  const isForm=(request.headers.get('content-type')||'').includes('multipart/form-data'),form=isForm?await request.formData():null,v=isForm?Object.fromEntries(form.entries()):await request.json(),amount=Math.round(Number(v.amount)*100),file=isForm?form.get('proof'):null;
