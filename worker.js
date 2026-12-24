@@ -2083,6 +2083,11 @@ if(url.pathname==='/api/google-chat/config'&&request.method==='POST'){
   if(!/^.+@.+\.iam\.gserviceaccount\.com$/.test(String(service.client_email)))return json({message:'อีเมล Service Account ไม่ถูกต้อง'},400);
  }
  if(service&&(!/^spaces\/[A-Za-z0-9_-]+$/.test(space)))return json({message:'กรุณาระบุ Google Chat Space ในรูปแบบ spaces/รหัสห้อง'},400);
+ const existingConfig=await getGoogleChatConfig(env);
+ const nextWebhook=v.clear_webhook===true?'':(webhook||existingConfig.webhookUrl);
+ const nextService=v.clear_card_app===true?null:(service||existingConfig.serviceAccount);
+ const nextSpace=v.clear_card_app===true?'':(space||existingConfig.spaceName);
+ if(enabled&&!nextWebhook&&!(nextService&&nextSpace))return json({message:'กรุณาตั้งค่า Incoming Webhook หรือ Google Chat App อย่างน้อย 1 ช่องทางก่อนเปิดใช้งาน'},400);
  const updates=[];
  if(v.clear_webhook===true)updates.push(['google_chat_webhook_enc','']);
  else if(webhook)updates.push(['google_chat_webhook_enc',await encryptGoogleChatValue(env,webhook)]);
