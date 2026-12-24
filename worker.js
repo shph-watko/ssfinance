@@ -1090,6 +1090,227 @@ async function runYearSwitch(env,jobId,actorId,targetYear){
  }
 }
 
+
+function b64BytesToArray(value){
+ const binary=atob(String(value||'')),out=new Uint8Array(binary.length);
+ for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i);
+ return out;
+}
+function bytesToB64(value){
+ let binary='';for(const byte of value)binary+=String.fromCharCode(byte);
+ return btoa(binary);
+}
+function b64Url(value){
+ return bytesToB64(new TextEncoder().encode(value)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+}
+function chatHtml(value){
+ return String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function chatAmount(cents){
+ return (Number(cents||0)/100).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})+' บาท';
+}
+function isoBangkokDay(date=new Date()){
+ return new Date(date.getTime()+7*60*60*1000).toISOString().slice(0,10);
+}
+function isoDayDiff(start,end){
+ if(!start||!end)return 0;
+ const a=Date.parse(String(start).slice(0,10)+'T00:00:00Z'),b=Date.parse(String(end).slice(0,10)+'T00:00:00Z');
+ return Number.isFinite(a)&&Number.isFinite(b)?Math.max(0,Math.floor((b-a)/86400000)):0;
+}
+function isoAddDays(value,days){
+ const date=new Date(String(value).slice(0,10)+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+days);
+ return date.toISOString().slice(0,10);
+}
+function contributionDebt(period,payments,asOf=isoBangkokDay()){
+ const list=(payments||[]).filter(payment=>payment.period_id===period.id);
+ const approvedRows=list.filter(payment=>payment.status==='approved');
+ const approved=approvedRows.reduce((sum,payment)=>sum+Number(payment.amount||0),0);
+ const pending=list.filter(payment=>payment.status==='pending').reduce((sum,payment)=>sum+Number(sum||0)+0,0);
+ const pendingTotal=list.filter(payment=>payment.status==='pending').reduce((sum,payment)=>sum+Number(payment.amount||0),0);
+ const settledRows=approvedRows.filter(payment=>payment.settled_at).sort((a,b)=>String(a.settled_at).localeCompare(String(b.settled_at)));
+ const settledAt=settledRows.length?settledRows[settledRows.length-1].settled_at:null;
+ const cutoff=settledAt?String(settledAt).slice(0,10):asOf;
+ const lateDays=isoDayDiff(String(period.due_at||'').slice(0,10),cutoff);
+ const accruedFee=lateDays*Number(period.late_fee_per_day||0);
+ const principal=Math.max(0,Number(period.amount||0));
+ const principalPaid=Math.min(principal,approved);
+ const principalDue=Math.max(0,principal-principalPaid);
+ const feePaid=Math.max(0,approved-principal);
+ const feeDue=Math.max(0,accruedFee-feePaid);
+ const totalDue=principalDue+feeDue;
+ return {approved,pending:pendingTotal,principalDue,accruedFee,feePaid,feeDue,totalDue,lateDays,settledAt,settled:!!settledAt};
+}
+async function ensureContributionSettledAt(env,period,userId,payments,asOf=isoBangkokDay()){
+ const debt=contributionDebt(period,payments,asOf);
+ if(!debt.settledAt&&debt.totalDue===0){
+  const latest=(payments||[]).filter(x=>x.period_id===period.id&&x.user_id===userId&&x.status==='approved').sort((a,b)=>String(b.reviewed_at||b.submitted_at).localeCompare(String(a.reviewed_at||a.submitted_at)))[0];
+  if(latest){
+   await env.DB.prepare("UPDATE contribution_payments SET settled_at=COALESCE(settled_at,datetime('now','+7 hours')) WHERE id=?").bind(latest.id).run();
+   return {...debt,settledAt:asOf,settled:true};
+  }
+ }
+ return debt;
+}
+async function googleChatCryptoKey(env){
+ if(!env.GOOGLE_CHAT_ENCRYPTION_KEY)throw new Error('ยังไม่ได้ตั้งค่ากุญแจเข้ารหัส Google Chat');
+ return crypto.subtle.importKey('raw',b64BytesToArray(env.GOOGLE_CHAT_ENCRYPTION_KEY),{name:'AES-GCM'},false,['encrypt','decrypt']);
+}
+async function encryptGoogleChatValue(env,value){
+ const key=await googleChatCryptoKey(env),iv=crypto.getRandomValues(new Uint8Array(12)),plain=new TextEncoder().encode(String(value));
+ const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);
+ return 'v1.'+bytesToB64(iv)+'.'+bytesToB64(new Uint8Array(cipher));
+}
+async function decryptGoogleChatValue(env,value){
+ if(!value)return '';
+ const parts=String(value).split('.');
+ if(parts.length!==3||parts[0]!=='v1')throw new Error('ข้อมูลการเชื่อมต่อ Google Chat ไม่ถูกต้อง');
+ const key=await googleChatCryptoKey(env),plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64BytesToArray(parts[1])},key,b64BytesToArray(parts[2]));
+ return new TextDecoder().decode(plain);
+}
+async function getGoogleChatConfig(env){
+ const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('google_chat_enabled','google_chat_webhook_enc','google_chat_service_account_enc','google_chat_space_name')").all();
+ const values=Object.fromEntries((rows.results||[]).map(row=>[row.key,row.value]));
+ const [webhookUrl,serviceAccountJson]=await Promise.all([
+  values.google_chat_webhook_enc?decryptGoogleChatValue(env,values.google_chat_webhook_enc):'',
+  values.google_chat_service_account_enc?decryptGoogleChatValue(env,values.google_chat_service_account_enc):''
+ ]);
+ let serviceAccount=null;
+ if(serviceAccountJson)try{serviceAccount=JSON.parse(serviceAccountJson)}catch(_){}
+ return {enabled:values.google_chat_enabled==='1',webhookUrl,serviceAccount,spaceName:String(values.google_chat_space_name||'')};
+}
+function validateGoogleWebhook(value){
+ let url;try{url=new URL(String(value||''))}catch(_){return false}
+ return url.protocol==='https:'&&url.hostname==='chat.googleapis.com'&&/^\/v1\/spaces\/[A-Za-z0-9_-]+\/messages$/.test(url.pathname)&&!!url.searchParams.get('key')&&!!url.searchParams.get('token')&&!url.username&&!url.password;
+}
+async function postGoogleWebhook(url,payload){
+ const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json; charset=UTF-8'},body:JSON.stringify(payload)});
+ const body=await response.text();
+ if(!response.ok)throw new Error('Google Chat Webhook ตอบกลับ HTTP '+response.status);
+ return body;
+}
+async function googleChatAccessToken(serviceAccount){
+ if(!serviceAccount?.client_email||!serviceAccount?.private_key)throw new Error('ข้อมูล Service Account ไม่ครบ');
+ const tokenUri=String(serviceAccount.token_uri||'https://oauth2.googleapis.com/token');
+ if(tokenUri!=='https://oauth2.googleapis.com/token')throw new Error('Token endpoint ของ Service Account ไม่ถูกต้อง');
+ const pem=String(serviceAccount.private_key).replace(/-----BEGIN PRIVATE KEY-----/g,'').replace(/-----END PRIVATE KEY-----/g,'').replace(/\s/g,'');
+ const header=b64Url(JSON.stringify({alg:'RS256',typ:'JWT'})),now=Math.floor(Date.now()/1000);
+ const claims=b64Url(JSON.stringify({iss:serviceAccount.client_email,scope:'https://www.googleapis.com/auth/chat.bot',aud:tokenUri,iat:now,exp:now+3600}));
+ const unsigned=header+'.'+claims;
+ const key=await crypto.subtle.importKey('pkcs8',b64BytesToArray(pem),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+ const signature=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,new TextEncoder().encode(unsigned));
+ const assertion=unsigned+'.'+bytesToB64(new Uint8Array(signature)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+ const response=await fetch(tokenUri,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok||!result.access_token)throw new Error('Google OAuth ไม่อนุญาตให้เชื่อมต่อ Chat App');
+ return result.access_token;
+}
+async function postGoogleChatApp(serviceAccount,spaceName,message){
+ if(!/^spaces\/[A-Za-z0-9_-]+$/.test(String(spaceName||'')))throw new Error('ชื่อห้อง Google Chat ต้องอยู่ในรูปแบบ spaces/รหัสห้อง');
+ const token=await googleChatAccessToken(serviceAccount);
+ const response=await fetch('https://chat.googleapis.com/v1/'+spaceName+'/messages',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json; charset=UTF-8'},body:JSON.stringify(message)});
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error('Google Chat App ตอบกลับ HTTP '+response.status+' '+String(result.error?.message||''));
+ return result;
+}
+function googleChatCard(title,subtitle,fields,color){
+ const widgets=(fields||[]).map(field=>({decoratedText:{topLabel:chatHtml(field.label),text:chatHtml(field.value),wrapText:true}}));
+ if(color)widgets.unshift({textParagraph:{text:'<font color="'+color+'"><b>'+chatHtml(color==='#d93025'?'รายการที่ต้องตรวจสอบ':color==='#188038'?'ดำเนินการสำเร็จ':'แจ้งเตือนระบบ')+'</b></font>'}});
+ return {cardsV2:[{cardId:'ssfinance-event',card:{header:{title:chatHtml(title),subtitle:chatHtml(subtitle||'ระบบการเงินสาขาสังคม')},sections:[{widgets}]}}]};
+}
+function googleChatText(title,lines){
+ return '*'+title+'*\n'+(lines||[]).map(line=>'• '+String(line)).join('\n')+'\n\n_SSFInance | ระบบการเงินสาขาสังคม_';
+}
+async function sendGoogleChat(env,{mode='text',title='แจ้งเตือนระบบ',subtitle='',fields=[],text='',color=null}={}){
+ const config=await getGoogleChatConfig(env);
+ if(!config.enabled)return {sent:false,reason:'disabled'};
+ const cardMode=mode==='card';
+ if(cardMode&&config.serviceAccount&&config.spaceName){
+  try{return {sent:true,channel:'cardsV2',response:await postGoogleChatApp(config.serviceAccount,config.spaceName,googleChatCard(title,subtitle,fields,color))}}
+  catch(error){if(!config.webhookUrl)throw error;console.error('Google Chat card delivery failed; using webhook text fallback',{message:error.message})}
+ }
+ if(config.webhookUrl){
+  await postGoogleWebhook(config.webhookUrl,{text:text||googleChatText(title,fields.map(f=>f.label+': '+f.value))});
+  return {sent:true,channel:'webhook-text'};
+ }
+ if(config.serviceAccount&&config.spaceName){
+  await postGoogleChatApp(config.serviceAccount,config.spaceName,{text:text||googleChatText(title,fields.map(f=>f.label+': '+f.value))});
+  return {sent:true,channel:'chat-app-text'};
+ }
+ return {sent:false,reason:'not_configured'};
+}
+function notifyGoogleChat(env,ctx,message){
+ const task=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
+ if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
+}
+function contributionReminderMessage(reminderDate,slot,people){
+ const total=people.reduce((sum,person)=>sum+person.total_due,0);
+ const lines=people.length?people.map((person,index)=>(index+1)+'. '+person.name+' — เงินต้นค้าง '+chatAmount(person.principal_due)+' ค่าปรับค้าง '+chatAmount(person.fee_due)+' รวม '+chatAmount(person.total_due)+(person.pending?' (มีสลิปรอตรวจสอบ '+chatAmount(person.pending)+')':'')) : ['ไม่มีสมาชิกค้างชำระในขณะนี้'];
+ return '*SSFinance | แจ้งเตือนเงินสมทบ*\nประจำวันที่ '+reminderDate+' เวลา '+slot+' น.\n'+lines.map(line=>'• '+line).join('\n')+'\n\n*ยอดค้างรวม '+chatAmount(total)+'*\n_ระบบติดตามเงินสมทบสาขาสังคม_';
+}
+async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=null){
+ const [usersResult,periodsResult,paymentsResult]=await Promise.all([
+  env.DB.prepare("SELECT id,display_name,username,role FROM users WHERE active=1 AND role<>'super_admin' "+(targetUserId?'AND id=? ':'')+"ORDER BY display_name").bind(...(targetUserId?[targetUserId]:[])).all(),
+  env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start').all(),
+  env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments ORDER BY reviewed_at,submitted_at').all()
+ ]);
+ const users=usersResult.results||[],periods=periodsResult.results||[],payments=paymentsResult.results||[],people=[];
+ for(const user of users){
+  const entries=[];
+  for(const period of periods){
+   const list=payments.filter(payment=>payment.user_id===user.id&&payment.period_id===period.id);
+   const debt=await ensureContributionSettledAt(env,period,user.id,list,asOf);
+   if(debt.totalDue>0){
+    entries.push({period_id:period.id,title:period.title,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
+   }
+  }
+  if(entries.length){
+   people.push({user_id:user.id,name:user.display_name||user.username||'สมาชิก',username:user.username,role:user.role,principal_due:entries.reduce((sum,x)=>sum+x.principal_due,0),fee_due:entries.reduce((sum,x)=>sum+x.fee_due,0),total_due:entries.reduce((sum,x)=>sum+x.total_due,0),pending:entries.reduce((sum,x)=>sum+x.pending,0),periods:entries});
+  }
+ }
+ return {people,periods:periods.length};
+}
+async function sendContributionReminders(env,slot){
+ const date=isoBangkokDay(),runKey=date+':'+slot;
+ await env.DB.prepare("INSERT OR IGNORE INTO contribution_reminder_runs(run_key,reminder_date,slot,status) VALUES(?,?,?,'running')").bind(runKey,date,slot).run();
+ const run=await env.DB.prepare('SELECT status FROM contribution_reminder_runs WHERE run_key=?').bind(runKey).first();
+ if(run?.status==='completed')return {skipped:true,reason:'already_sent'};
+ try{
+  const result=await collectContributionDebts(env,date),people=result.people||[];
+  for(const person of people){
+   for(const period of person.periods){
+    const inserted=await env.DB.prepare('INSERT OR IGNORE INTO contribution_reminder_log(id,user_id,period_id,reminder_date,slot) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),person.user_id,period.period_id,date,slot).run();
+    if((inserted.meta?.changes||0)===1){
+     const body='เงินสมทบที่ต้องชำระยังคงค้างอยู่: เงินต้น '+chatAmount(period.principal_due)+' ค่าปรับสะสม '+chatAmount(period.fee_due)+' รวม '+chatAmount(period.total_due)+' (รอบ '+period.title+'). ระบบคิดค่าปรับเพิ่มวันละ 5 บาทจนกว่าเหรัญญิกจะยืนยันว่าได้รับครบ';
+     await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
+    }
+   }
+  }
+  const message=contributionReminderMessage(date,slot,people);
+  const delivery=await sendGoogleChat(env,{mode:'text',title:'แจ้งเตือนเงินสมทบ',text:message});
+  await env.DB.prepare("UPDATE contribution_reminder_runs SET status='completed',sent_at=datetime('now','+7 hours'),last_error=? WHERE run_key=?").bind(delivery.sent?'':(delivery.reason||'Google Chat ยังไม่ได้ตั้งค่า'),runKey).run();
+  return {people:people.length,delivery};
+ }catch(error){
+  await env.DB.prepare("UPDATE contribution_reminder_runs SET status='failed',last_error=? WHERE run_key=?").bind(String(error?.message||error).slice(0,500),runKey).run();
+  throw error;
+ }
+}
+async function sendManualContributionReminder(env,userId=null){
+ const result=await collectContributionDebts(env,isoBangkokDay(),userId),people=result.people||[];
+ if(!people.length)return {sent:0,message:'ไม่พบสมาชิกที่มียอดค้างชำระ'};
+ for(const person of people){
+  const lines=person.periods.map(x=>x.title+': เงินต้น '+chatAmount(x.principal_due)+' ค่าปรับ '+chatAmount(x.fee_due)+' รวม '+chatAmount(x.total_due));
+  const body='แจ้งเตือนให้ชำระเงินสมทบที่ค้างอยู่\n'+lines.join('\n')+'\nยอดค้างรวม '+chatAmount(person.total_due)+' และค่าปรับจะเพิ่มวันละ 5 บาทจนกว่าจะยืนยันชำระครบ';
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),env.__actorId||'system','remind','contribution_member',person.user_id,JSON.stringify({total_due:person.total_due,period_count:person.periods.length,channel:'manual'})).run();
+ }
+ const lines=people.map((person,index)=>(index+1)+'. '+person.name+' — รวม '+chatAmount(person.total_due));
+ const text='*SSFinance | แจ้งเตือนเงินสมทบด้วยตนเอง*\n'+lines.map(x=>'• '+x).join('\n')+'\n\n*ยอดค้างรวม '+chatAmount(people.reduce((sum,p)=>sum+p.total_due,0))+'*';
+ const delivery=await sendGoogleChat(env,{mode:'text',title:'ทวงเงินสมทบด้วยตนเอง',text});
+ return {sent:people.length,delivery};
+}
+async function emitFinanceCard(env,ctx,title,subtitle,fields,color){
+ notifyGoogleChat(env,ctx,{mode:'card',title,subtitle,fields,color});
+}
 export default {async scheduled(controller,env,ctx){
  try{
   if(await yearSetting(env,'year_switch_lock',''))return;
