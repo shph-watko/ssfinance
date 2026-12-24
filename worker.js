@@ -1432,12 +1432,24 @@ if(url.pathname==='/api/documents'&&request.method==='GET'){
 }
 if(url.pathname==='/api/documents'&&request.method==='POST'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์อัปโหลดเอกสารส่วนกลาง'},403);
- const form=await request.formData(),file=form.get('file'),title=String(form.get('title')||'').trim(),category=String(form.get('category')||'อื่น ๆ');
- if(!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!title||!['เอกสารการเงิน','เอกสารโครงการและกิจกรรม','เอกสารการประชุม','สลิปรายรับ','สลิปรายจ่าย','ใบเสร็จ','รายงาน','อื่น ๆ'].includes(category))return json({message:'กรุณาตรวจสอบชื่อเอกสาร หมวดหมู่ และไฟล์ไม่เกิน 10 MB'},400);
- const ext=(String(file.name||'').split('.').pop()||'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8)||'bin',id=crypto.randomUUID(),key='documents/'+new Date().getFullYear()+'/'+id+'.'+ext;
- await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type||'application/octet-stream'}});
- await env.DB.prepare('INSERT INTO documents(id,title,category,object_key,content_type,size,uploaded_by) VALUES(?,?,?,?,?,?,?)').bind(id,title,category,key,file.type||'application/octet-stream',file.size,u.id).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'upload','document',id).run();return json({ok:true,id});
+ const form=await request.formData(),files=form.getAll('file').filter(file=>file&&typeof file.stream==='function'&&file.size>0),title=String(form.get('title')||'').trim(),category=String(form.get('category')||'อื่น ๆ');
+ const allowedCategories=['เอกสารการเงิน','เอกสารโครงการและกิจกรรม','เอกสารการประชุม','สลิปรายรับ','สลิปรายจ่าย','ใบเสร็จ','รายงาน','อื่น ๆ'];
+ if(!title||!allowedCategories.includes(category)||!files.length||files.length>10||files.some(file=>file.size>10*1024*1024)||files.reduce((sum,file)=>sum+file.size,0)>40*1024*1024)return json({message:'กรุณาระบุชื่อเอกสาร หมวดหมู่ และเลือกไฟล์ 1–10 ไฟล์ (ไฟล์ละไม่เกิน 10 MB รวมไม่เกิน 40 MB)'},400);
+ const uploaded=[],statements=[];
+ try{
+  for(const file of files){
+   const id=crypto.randomUUID(),originalName=String(file.name||'เอกสาร').slice(0,180),displayTitle=files.length===1?title:title+' — '+originalName,ext=(originalName.split('.').pop()||'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8)||'bin',key='documents/'+new Date().getFullYear()+'/'+id+'.'+ext,contentType=file.type||'application/octet-stream';
+   await env.FILES.put(key,file.stream(),{httpMetadata:{contentType}});
+   uploaded.push(key);
+   statements.push(env.DB.prepare('INSERT INTO documents(id,title,category,object_key,content_type,size,uploaded_by) VALUES(?,?,?,?,?,?,?)').bind(id,displayTitle,category,key,contentType,file.size,u.id));
+   statements.push(env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'upload','document',id,JSON.stringify({title:displayTitle,file_name:originalName,size:file.size})));
+  }
+  await env.DB.batch(statements);
+  return json({ok:true,uploaded:files.length});
+ }catch(error){
+  for(const key of uploaded)try{await env.FILES.delete(key)}catch(_){}
+  throw error;
+ }
 }
 const docMatch=url.pathname.match(/^\/api\/documents\/([a-f0-9-]+)$/i);
 if(docMatch&&request.method==='GET'){
