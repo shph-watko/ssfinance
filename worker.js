@@ -856,16 +856,7 @@ async function renderGoogleChatMembers(){
   return '<div class="bank" style="align-items:center;gap:14px"><div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">'+avatar+'<div style="min-width:0"><b>'+esc(member.display_name||'ผู้ใช้ Google Chat')+'</b><small>'+esc(member.email||'Google ไม่เปิดเผยอีเมลของสมาชิกนี้')+'</small><small>'+esc(statusLabel(member.state))+'</small></div></div><span class="muted">'+(member.role==='ROLE_MANAGER'?'ผู้จัดการห้อง':'สมาชิก')+'</span></div>'
  }).join('');
  page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance',
- '<section class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h3>สมาชิกในห้อง ('+members.length+' คน)</h3></div><button class="primary" id="inviteGoogleMember"><i class="fa-solid fa-user-plus"></i> เชิญ</button></div><div style="margin-top:14px">'+(rows||'<div class="empty">ยังไม่มีสมาชิกที่แสดงได้</div>')+'</div></section>');
- document.getElementById('inviteGoogleMember').onclick=async()=>{
-  let answer;
-  if(window.Swal)answer=await Swal.fire({title:'เชิญสมาชิก Google Chat',input:'email',inputLabel:'อีเมลบัญชีภายในองค์กร Google Workspace',inputPlaceholder:'name@your-organization.com',showCancelButton:true,confirmButtonText:'ส่งคำเชิญ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35',inputValidator:value=>!value?'กรุณาระบุอีเมล':undefined});
-  else{const value=window.prompt('อีเมลบัญชีภายในองค์กร Google Workspace');answer={isConfirmed:!!value,value}};
-  if(!answer.isConfirmed)return;
-  const email=String(answer.value||'').trim();
-  try{const sent=await api('/google-chat/members',{method:'POST',body:JSON.stringify({email})});notify(sent.message||'ส่งคำเชิญแล้ว');await renderGoogleChatMembers()}
-  catch(error){notify(error.message||'ส่งคำเชิญไม่สำเร็จ','error')}
- };
+ '<section class="card"><div><h3>สมาชิกในห้อง ('+members.length+' คน)</h3></div><div style="margin-top:14px">'+(rows||'<div class="empty">ยังไม่มีสมาชิกที่แสดงได้</div>')+'</div></section>');
 }
 async function renderGoogleChatSend(){
  if(!window.ssUser||window.ssUser.role!=='super_admin'){page('ไม่มีสิทธิ์เข้าถึง','เมนูนี้สำหรับผู้ดูแลระบบสูงสุดเท่านั้น','<section class="card empty">ไม่มีสิทธิ์ส่งการแจ้งเตือน Google Chat</section>');return}
@@ -1491,17 +1482,6 @@ async function listGoogleChatMembers(config){
   if(!pageToken)break;
  }
  return members;
-}
-async function inviteGoogleChatMember(config,email){
- const normalized=String(email||'').trim().toLowerCase();
- if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized))throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
- if(['gmail.com','googlemail.com'].includes(normalized.split('@').pop()))throw new Error('ระบบเชิญได้เฉพาะบัญชีภายในองค์กร Google Workspace ไม่รองรับ Gmail ส่วนตัว');
- const space=googleChatSpaceName(config.spaceName);
- const result=await googleChatApiRequest(config.serviceAccount,'https://chat.googleapis.com/v1/'+space+'/members',{
-  method:'POST',headers:{'content-type':'application/json; charset=UTF-8'},
-  body:JSON.stringify({member:{name:'users/'+normalized,type:'HUMAN'}})
- },'https://www.googleapis.com/auth/chat.app.memberships');
- return result;
 }
 async function uploadGoogleChatAttachment(config,file){
  const space=googleChatSpaceName(config.spaceName),boundary='ssfinance_'+crypto.randomUUID().replace(/-/g,'');
@@ -2429,20 +2409,6 @@ if(url.pathname==='/api/google-chat/members'&&request.method==='GET'){
  if(!config.serviceAccount||!config.spaceName)return json({message:'กรุณาตั้งค่า Google Chat Service Account และ Space Name ใน Cloudflare ก่อน'},400);
  try{return json({ok:true,members:await listGoogleChatMembers(config)})}
  catch(error){const message=String(error.message||'ไม่สามารถอ่านสมาชิก Google Chat ได้');return json({message},/ยังเพิ่มแอป SSFinance|สิทธิ์|not a member/i.test(message)?403:502)}
-}
-if(url.pathname==='/api/google-chat/members'&&request.method==='POST'){
- if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่เชิญสมาชิก Google Chat ได้'},403);
- const config=getGoogleChatConfig(env);
- if(!config.serviceAccount||!config.spaceName)return json({message:'กรุณาตั้งค่า Google Chat Service Account และ Space Name ใน Cloudflare ก่อน'},400);
- let value;try{value=await request.json()}catch(_){return json({message:'ข้อมูลคำเชิญไม่ถูกต้อง'},400)}
- const email=String(value.email||'').trim().toLowerCase();
- if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({message:'กรุณาระบุอีเมลให้ถูกต้อง'},400);
- if(['gmail.com','googlemail.com'].includes(email.split('@').pop()))return json({message:'ไม่รองรับ Gmail ส่วนตัว เชิญได้เฉพาะบัญชีภายในองค์กร Google Workspace'},400);
- try{
-  const membership=await inviteGoogleChatMember(config,email);
-  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'invite','google_chat_member',membership.name||null,JSON.stringify({email,state:membership.state||'INVITED'})).run();
-  return json({ok:true,email,state:membership.state||'INVITED',message:membership.state==='JOINED'?'เพิ่มสมาชิกเข้าห้องแล้ว':'ส่งคำเชิญเข้าห้องแล้ว'});
- }catch(error){return json({message:error.message||'ส่งคำเชิญ Google Chat ไม่สำเร็จ'},502)}
 }
 if(url.pathname==='/api/google-chat/send'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ส่ง Google Chat ได้'},403);
