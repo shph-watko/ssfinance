@@ -31,7 +31,7 @@ INSERT OR IGNORE INTO bank_accounts(id,bank_name,account_name,purpose,opening_ba
  ('ktb-main','ธนาคารกรุงไทย','บัญชีเงินกองกลางของสาขา','เงินกองกลาง',0),
  ('kbank-activity','ธนาคารกสิกรไทย','บัญชีเงินกิจกรรม','เงินกิจกรรม',0);
 INSERT OR IGNORE INTO settings(key,value) VALUES
- ('contribution_amount','0'),('contribution_due_day','3'),('contribution_due_time','23:59'),('late_fee_per_day','5');
+ ('contribution_amount','0'),('contribution_due_day','3'),('contribution_due_time','23:59'),('late_fee_per_day','5'),('google_chat_enabled','0');
 
 CREATE TABLE IF NOT EXISTS contribution_periods (
  id TEXT PRIMARY KEY, title TEXT NOT NULL, week_start TEXT NOT NULL, due_at TEXT NOT NULL,
