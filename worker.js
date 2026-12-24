@@ -1125,7 +1125,6 @@ function contributionDebt(period,payments,asOf=isoBangkokDay()){
  const list=(payments||[]).filter(payment=>payment.period_id===period.id);
  const approvedRows=list.filter(payment=>payment.status==='approved');
  const approved=approvedRows.reduce((sum,payment)=>sum+Number(payment.amount||0),0);
- const pending=list.filter(payment=>payment.status==='pending').reduce((sum,payment)=>sum+Number(sum||0)+0,0);
  const pendingTotal=list.filter(payment=>payment.status==='pending').reduce((sum,payment)=>sum+Number(payment.amount||0),0);
  const settledRows=approvedRows.filter(payment=>payment.settled_at).sort((a,b)=>String(a.settled_at).localeCompare(String(b.settled_at)));
  const settledAt=settledRows.length?settledRows[settledRows.length-1].settled_at:null;
@@ -1294,14 +1293,14 @@ async function sendContributionReminders(env,slot){
   throw error;
  }
 }
-async function sendManualContributionReminder(env,userId=null){
+async function sendManualContributionReminder(env,userId=null,actorId=''){
  const result=await collectContributionDebts(env,isoBangkokDay(),userId),people=result.people||[];
  if(!people.length)return {sent:0,message:'ไม่พบสมาชิกที่มียอดค้างชำระ'};
  for(const person of people){
   const lines=person.periods.map(x=>x.title+': เงินต้น '+chatAmount(x.principal_due)+' ค่าปรับ '+chatAmount(x.fee_due)+' รวม '+chatAmount(x.total_due));
   const body='แจ้งเตือนให้ชำระเงินสมทบที่ค้างอยู่\n'+lines.join('\n')+'\nยอดค้างรวม '+chatAmount(person.total_due)+' และค่าปรับจะเพิ่มวันละ 5 บาทจนกว่าจะยืนยันชำระครบ';
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
-  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),env.__actorId||'system','remind','contribution_member',person.user_id,JSON.stringify({total_due:person.total_due,period_count:person.periods.length,channel:'manual'})).run();
+  if(actorId)await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),actorId,'remind','contribution_member',person.user_id,JSON.stringify({total_due:person.total_due,period_count:person.periods.length,channel:'manual'})).run();
  }
  const lines=people.map((person,index)=>(index+1)+'. '+person.name+' — รวม '+chatAmount(person.total_due));
  const text='*SSFinance | แจ้งเตือนเงินสมทบด้วยตนเอง*\n'+lines.map(x=>'• '+x).join('\n')+'\n\n*ยอดค้างรวม '+chatAmount(people.reduce((sum,p)=>sum+p.total_due,0))+'*';
@@ -1314,21 +1313,26 @@ async function emitFinanceCard(env,ctx,title,subtitle,fields,color){
 export default {async scheduled(controller,env,ctx){
  try{
   if(await yearSetting(env,'year_switch_lock',''))return;
-  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all();
+  const cron=String(controller?.cron||'');
+  if(cron==='0 2 * * *'){await sendContributionReminders(env,'09:00');return}
+  if(cron==='0 12 * * *'){await sendContributionReminders(env,'19:00');return}
+  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_time','late_fee_per_day')").all();
   const settings=Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]));
-  const amount=Math.round(Number(settings.contribution_amount||0)*100),dueDay=Number(settings.contribution_due_day??1);
+  const amount=Math.round(Number(settings.contribution_amount||0)*100);
   if(!Number.isSafeInteger(amount)||amount<=0)return;
   const local=new Date(Date.now()+7*60*60*1000),activeYear=Number(await yearSetting(env,'current_financial_year',String(local.getUTCFullYear()+543)));
   if(activeYear!==local.getUTCFullYear()+543)return;
-  if(local.getUTCDay()!==dueDay)return;
+  if(local.getUTCDay()!==1)return;
   const date=[local.getUTCFullYear(),String(local.getUTCMonth()+1).padStart(2,'0'),String(local.getUTCDate()).padStart(2,'0')].join('-');
   const exists=await env.DB.prepare('SELECT id FROM contribution_periods WHERE week_start=?').bind(date).first();
   if(exists)return;
-  const id=crypto.randomUUID(),due=date+'T'+String(settings.contribution_due_time||'23:59'),fee=Math.round(Number(settings.late_fee_per_day??5)*100),title='เงินสมทบสัปดาห์วันที่ '+date;
-  await env.DB.prepare('INSERT OR IGNORE INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,title,date,due,amount,fee,'admin-001').run();
+  const id=crypto.randomUUID(),due=isoAddDays(date,2)+'T'+String(settings.contribution_due_time||'23:59'),fee=Math.round(Number(settings.late_fee_per_day??5)*100),title='เงินสมทบสัปดาห์วันที่ '+date;
+  const created=await env.DB.prepare('INSERT OR IGNORE INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,title,date,due,amount,fee,'admin-001').run();
+  if((created.meta?.changes||0)!==1)return;
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),'admin-001','auto_create','contribution_period',id,JSON.stringify({week_start:date,amount,due_at:due})).run();
-  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระ '+due).run();
- }catch(error){console.error('SSFinance weekly contribution schedule failed',error)}
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระภายในวันพุธ '+due).run();
+  notifyGoogleChat(env,ctx,{mode:'card',title:'สร้างรอบเงินสมทบประจำสัปดาห์',subtitle:title,fields:[{label:'ยอดเงินสมทบ',value:chatAmount(amount)},{label:'วันเริ่มรอบ',value:date},{label:'กำหนดชำระ',value:due},{label:'วันเริ่มค่าปรับ',value:isoAddDays(due.slice(0,10),1)}],color:'#188038'});
+ }catch(error){console.error('SSFinance scheduled task failed',{cron:controller?.cron,message:error?.message})}
 },async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}if(url.pathname==='/setup'&&request.method==='GET')return new Response("<!doctype html><html lang='th'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>ตั้งค่าผู้ดูแลระบบ</title><style>body{font-family:Arial,sans-serif;background:#fcf6f8;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:white;padding:30px;border-radius:20px;max-width:420px;width:90%;box-shadow:0 10px 40px #5002}input,button{width:100%;padding:13px;margin:9px 0;border:1px solid #ddd;border-radius:10px;box-sizing:border-box}button{background:#760d35;color:white;border:0}</style><form class='box' id='f'><h2>ตั้งค่าผู้ดูแลระบบครั้งแรก</h2><p>กำหนดรหัสผ่านสำหรับบัญชีผู้ดูแลระบบสูงสุด</p><input id='token' placeholder='รหัสตั้งค่าเริ่มต้น' required><input id='password' type='password' minlength='10' placeholder='กำหนดรหัสผ่านอย่างน้อย 10 ตัวอักษร' required><button>บันทึกและเปิดใช้งาน</button><p id='message'></p></form><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const d=await r.json();document.getElementById('message').textContent=d.message||'เกิดข้อผิดพลาด';if(r.ok)setTimeout(()=>location.href='/',1200)}</script></html>",{headers:{'content-type':'text/html; charset=utf-8'}});if(url.pathname.startsWith('/api/')){if(url.pathname==='/api/bootstrap'&&request.method==='POST'){const count=await env.DB.prepare('SELECT COUNT(*) n FROM users').first();if(count.n>0)return json({message:'ระบบได้รับการตั้งค่าแล้ว'},409);const v=await request.json();if(!env.BOOTSTRAP_TOKEN||v.token!==env.BOOTSTRAP_TOKEN||!v.password||String(v.password).length<10)return json({message:'ไม่สามารถดำเนินการตั้งค่าได้'},403);const salt=crypto.randomUUID().replaceAll('-','');const hash=await passwordHash(String(v.password),salt);await env.DB.prepare('INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)').bind('admin-001','ADMIN0064982','ผู้ดูแลระบบสูงสุด',salt+'$'+hash,'super_admin').run();return json({ok:true,message:'ตั้งค่าผู้ดูแลระบบเรียบร้อยแล้ว'})}if(request.method==='OPTIONS')return new Response(null,{status:204});if(url.pathname==='/api/branding/config'&&request.method==='GET'){
  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('logo_scale','login_logo_scale')").all();
  const config=Object.fromEntries((rows.results||[]).map(row=>[row.key,Number(row.value)]));
