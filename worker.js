@@ -501,6 +501,24 @@ function auditActionLabel(action){
  };
  return labels[String(action||'').toLowerCase()]||String(action||'ดำเนินการ').replace(/_/g,' ');
 }
+function auditActionForRecord(item){
+ const action=String(item.action||'').toLowerCase(),entity=String(item.entity||'').toLowerCase();
+ if(action==='update_role')return 'เปลี่ยนระดับสิทธิ์บัญชีผู้ใช้';
+ if(action==='password_reset')return 'เปลี่ยนรหัสผ่านสมาชิก';
+ if(action==='delete_access')return 'ปิดบัญชีผู้ใช้';
+ if(entity==='financial_year'&&action==='publish')return 'เผยแพร่ปีการเงิน';
+ if(entity==='financial_year'&&action==='update')return 'เปลี่ยนปีการเงิน';
+ if(entity==='user'&&action==='create')return 'เพิ่มบัญชีผู้ใช้';
+ if(entity==='reimbursement'&&action==='create')return 'ส่งคำขอเบิกจ่าย';
+ if(entity==='reimbursement'&&action==='approve')return 'อนุมัติคำขอเบิกจ่าย';
+ if(entity==='reimbursement'&&action==='reject')return 'ไม่อนุมัติคำขอเบิกจ่าย';
+ if(entity==='reimbursement'&&action==='pay')return 'บันทึกการโอนเงินเบิกจ่าย';
+ if(entity==='contribution_period'&&action==='create')return 'สร้างรอบเงินสมทบ';
+ if(entity==='contribution_payment'&&action==='submit')return 'ส่งหลักฐานเงินสมทบ';
+ if(entity==='contribution_payment'&&action==='approved')return 'ยืนยันการชำระเงินสมทบ';
+ if(entity==='announcement'&&action==='publish')return 'เผยแพร่ประกาศ';
+ return auditActionLabel(action);
+}
 function auditEntityLabel(entity){
  const labels={
   session:'การเข้าใช้งาน',branding:'ตราสัญลักษณ์และรูปแบบระบบ',settings:'การตั้งค่าระบบ',user:'บัญชีผู้ใช้',
@@ -587,7 +605,7 @@ function formatAuditDetails(item){
   if(item.entity==='user'){
    const before=data.before||{},after=data.after||{};
    if(before.role&&after.role&&before.role!==after.role)return 'เปลี่ยนสิทธิ์บัญชี '+(after.username||before.username||'ผู้ใช้')+' จาก '+auditRoleLabel(before.role)+' เป็น '+auditRoleLabel(after.role);
-   if(data.display_name)return 'สร้างบัญชีผู้ใช้ '+data.display_name+(data.student_id?' (รหัสสมาชิก '+data.student_id+')':'')+(data.role?' และกำหนดสิทธิ์เป็น '+auditRoleLabel(data.role):'');
+   if(data.display_name)return 'เพิ่มบัญชีผู้ใช้ '+data.display_name+(data.student_id?' (รหัสสมาชิก '+data.student_id+')':'')+(data.role?' และกำหนดสิทธิ์เป็น '+auditRoleLabel(data.role):'');
    if(data.target_username)return 'รีเซ็ตรหัสผ่านของบัญชี '+data.target_username+' และส่งการแจ้งเตือนความปลอดภัยแล้ว';
   }
   if(item.entity==='financial_year'){
@@ -814,7 +832,7 @@ async function renderSettings(){
     contribution_periods:{heads:['รอบ','วันที่เริ่ม','ครบกำหนด','จำนวนเงิน'],cells:x=>[esc(x.title),esc(x.week_start),esc(x.due_at),money(x.amount)]},
     contributions:{heads:['สมาชิก','จำนวนเงิน','สถานะ','หลักฐาน'],cells:x=>[esc(x.user_id),money(x.amount),esc(x.status),x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=contributions&id='+encodeURIComponent(x.id)+'">เปิดหลักฐาน</a>':'—']},
     reimbursements:{heads:['ผู้ขอ','วัตถุประสงค์','วันที่','จำนวนเงิน','สถานะ','หลักฐาน'],cells:x=>[esc(x.requester_id),esc(x.purpose),esc(x.requested_date),money(x.amount),esc(x.status),(x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'">เอกสารคำขอ 1</a>':'')+(x.extra_request_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&attachment_id='+encodeURIComponent(file.id)+'">เอกสารคำขอ '+(index+(x.proof_key?2:1))+'</a>').join('')+(x.payment_proof_key?' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment">หลักฐานจ่าย 1</a>':'')+(x.extra_payment_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment&attachment_id='+encodeURIComponent(file.id)+'">หลักฐานจ่าย '+(index+(x.payment_proof_key?2:1))+'</a>').join('')||'—']},
-    bank_accounts:{heads:['ธนาคาร','ชื่อบัญชี','เลขบัญชี','วัตถุประสงค์','ยอดตั้งต้น'],cells:x=>[esc(x.bank_name),esc(x.account_name),esc(x.account_number),esc(x.purpose),money(x.opening_balance)]},reimbursement_approvals:{heads:['คำขอ','ผู้ดำเนินการ','ขั้นตอน','ผล','วันที่'],cells:x=>[esc(x.request_id),esc(x.actor_id),esc(x.stage),esc(x.decision),esc(x.created_at)]},audit:{heads:['ผู้ดำเนินการ','การกระทำ','ประเภทข้อมูล','รายละเอียด','วันและเวลา'],cells:x=>{const actor=(data.users||[]).find(user=>user.id===x.user_id);const name=actor?(actor.display_name||actor.username||'ผู้ใช้งาน')+(actor.username&&actor.display_name?' ('+actor.username+')':''):'ผู้ใช้งานที่ไม่มีข้อมูลในคลัง';return [esc(name),esc(auditActionLabel(x.action)),esc(auditEntityLabel(x.entity)),esc(formatAuditDetails(x)),esc(formatAuditTimestamp(x.created_at))]}},users:{heads:['ชื่อผู้ใช้','ชื่อที่แสดง','รหัสสมาชิก','สิทธิ์','สถานะ'],cells:x=>[esc(x.username),esc(x.display_name),esc(x.student_id||'-'),esc(x.role),x.active?'ใช้งาน':'ปิดใช้งาน']}
+    bank_accounts:{heads:['ธนาคาร','ชื่อบัญชี','เลขบัญชี','วัตถุประสงค์','ยอดตั้งต้น'],cells:x=>[esc(x.bank_name),esc(x.account_name),esc(x.account_number),esc(x.purpose),money(x.opening_balance)]},reimbursement_approvals:{heads:['คำขอ','ผู้ดำเนินการ','ขั้นตอน','ผล','วันที่'],cells:x=>[esc(x.request_id),esc(x.actor_id),esc(x.stage),esc(x.decision),esc(x.created_at)]},audit:{heads:['ผู้ดำเนินการ','การกระทำ','ประเภทข้อมูล','รายละเอียด','วันและเวลา'],cells:x=>{const actor=(data.users||[]).find(user=>user.id===x.user_id);const name=actor?(actor.display_name||actor.username||'ผู้ใช้งาน')+(actor.username&&actor.display_name?' ('+actor.username+')':''):'ผู้ใช้งานที่ไม่มีข้อมูลในคลัง';return [esc(name),esc(auditActionForRecord(x)),esc(auditEntityLabel(x.entity)),esc(formatAuditDetails(x)),esc(formatAuditTimestamp(x.created_at))]}},users:{heads:['ชื่อผู้ใช้','ชื่อที่แสดง','รหัสสมาชิก','สิทธิ์','สถานะ'],cells:x=>[esc(x.username),esc(x.display_name),esc(x.student_id||'-'),esc(x.role),x.active?'ใช้งาน':'ปิดใช้งาน']}
    };
    const cfg=configs[resource],rows=items.map(x=>'<tr>'+cfg.cells(x).map(v=>'<td>'+v+'</td>').join('')+'</tr>');
    area.innerHTML='<p>พบ '+items.length+' รายการในปี พ.ศ. '+year+'</p>'+table(cfg.heads,rows,'ไม่มีข้อมูลในหมวดนี้');
