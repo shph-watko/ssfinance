@@ -1714,21 +1714,35 @@ if(url.pathname==='/api/members/role'&&request.method==='POST'){
  return json({ok:true});
 }
 if(url.pathname==='/api/contributions'&&request.method==='GET'){
- const periods=await env.DB.prepare("SELECT p.*,COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='approved' THEN cp.amount ELSE 0 END),0) my_paid,COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='pending' THEN cp.amount ELSE 0 END),0) my_pending,MAX(0,p.amount-COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='approved' THEN cp.amount ELSE 0 END),0)) my_due,CASE WHEN julianday('now','+7 hours')>julianday(p.due_at) AND p.amount>COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='approved' THEN cp.amount ELSE 0 END),0) THEN CAST(julianday(date('now','+7 hours'))-julianday(date(p.due_at)) AS INTEGER)*p.late_fee_per_day ELSE 0 END late_fee FROM contribution_periods p LEFT JOIN contribution_payments cp ON cp.period_id=p.id GROUP BY p.id ORDER BY p.week_start DESC").bind(u.id,u.id,u.id,u.id).all();
- const admin=['super_admin','treasurer'].includes(u.role);
- const payments=admin?await env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 200').all():await env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all();
- const configRows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all();return json({periods:periods.results||[],payments:payments.results||[],settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
+ const admin=['super_admin','treasurer'].includes(u.role),today=isoBangkokDay();
+ const [periodRows,paymentRows,configRows]=await Promise.all([
+  env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start DESC').all(),
+  admin?env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
+  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all()
+ ]);
+ const periods=[];
+ for(const period of periodRows.results||[]){
+  const mine=(paymentRows.results||[]).filter(payment=>payment.period_id===period.id&&payment.user_id===u.id);
+  const debt=await ensureContributionSettledAt(env,period,u.id,mine,today);
+  periods.push({...period,my_paid:debt.approved,my_pending:debt.pending,my_due:debt.principalDue,late_fee:debt.feeDue,my_fee_paid:debt.feePaid,my_total_due:debt.totalDue,late_days:debt.lateDays,settled_at:debt.settledAt});
+ }
+ let memberBalances=[];
+ if(admin){
+  const summary=await collectContributionDebts(env,today);
+  memberBalances=summary.people.map(person=>({...person,username:person.username||''}));
+ }
+ return json({periods,payments:paymentRows.results||[],member_balances:memberBalances,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
 }
 if(url.pathname==='/api/contributions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์กำหนดรอบเงินสมทบ'},403);
- const v=await request.json(),amount=Math.round(Number(v.amount)*100),weekStart=String(v.week_start||'');
- if(!v.title||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)||!v.due_at||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลรอบเงินสมทบและกำหนดยอดเงินให้มากกว่า 0 บาท'},400);
- if(new Date(weekStart+'T00:00:00Z').getUTCDay()!==1)return json({message:'วันที่เริ่มรอบเงินสมทบต้องเป็นวันจันทร์'},400);
+ const v=await request.json(),amount=Math.round(Number(v.amount)*100),weekStart=String(v.week_start||''),dueAt=String(v.due_at||''),expectedDue=isoAddDays(weekStart,2);
+ if(!v.title||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueAt)||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลรอบเงินสมทบและยอดเงิน'},400);
+ if(new Date(weekStart+'T00:00:00Z').getUTCDay()!==1||dueAt.slice(0,10)!==expectedDue)return json({message:'รอบเงินสมทบต้องเริ่มวันจันทร์และครบกำหนดวันพุธของสัปดาห์เดียวกัน'},400);
  const duplicate=await env.DB.prepare('SELECT id FROM contribution_periods WHERE week_start=?').bind(weekStart).first();if(duplicate)return json({message:'มีรอบเงินสมทบสำหรับสัปดาห์นี้แล้ว'},409);
- const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first();
- const late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
- await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,v.due_at,amount,late,u.id).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id).run();
+ const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first(),late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
+ await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,dueAt,amount,late,u.id).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
+ notifyGoogleChat(env,ctx,{mode:'card',title:'กำหนดรอบเงินสมทบใหม่',subtitle:String(v.title).trim(),fields:[{label:'เงินสมทบต่อคน',value:chatAmount(amount)},{label:'กำหนดชำระ',value:dueAt},{label:'ค่าปรับ',value:chatAmount(late)+' ต่อวัน'}],color:'#1a73e8'});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
@@ -1747,13 +1761,17 @@ if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
 if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
  const form=await request.formData(),periodId=String(form.get('period_id')||''),amount=Math.round(Number(form.get('amount'))*100),file=form.get('proof');
  if(!periodId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบจำนวนเงินและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
- const period=await env.DB.prepare("SELECT p.id,p.amount,COALESCE(SUM(CASE WHEN cp.status='approved' THEN cp.amount ELSE 0 END),0) approved_amount,COALESCE(SUM(CASE WHEN cp.status='pending' THEN cp.amount ELSE 0 END),0) pending_amount,CASE WHEN julianday('now','+7 hours')>julianday(p.due_at) AND p.amount>COALESCE(SUM(CASE WHEN cp.status='approved' THEN cp.amount ELSE 0 END),0) THEN CAST(julianday(date('now','+7 hours'))-julianday(date(p.due_at)) AS INTEGER)*p.late_fee_per_day ELSE 0 END late_fee FROM contribution_periods p LEFT JOIN contribution_payments cp ON cp.period_id=p.id WHERE p.id=? GROUP BY p.id").bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
- const payable=Math.max(0,period.amount-period.approved_amount+period.late_fee-period.pending_amount);if(amount>payable)return json({message:'จำนวนเงินเกินยอดที่ต้องชำระคงเหลือ'},400);
+ const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
+ const existing=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(periodId,u.id).all();
+ const debt=await ensureContributionSettledAt(env,period,u.id,existing.results||[],isoBangkokDay()),payable=Math.max(0,debt.totalDue-debt.pending);
+ if(amount>payable)return json({message:'จำนวนเงินเกินยอดที่ต้องชำระคงเหลือ รวมค่าปรับสะสม '+chatAmount(debt.feeDue)},400);
  const id=crypto.randomUUID(),ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='contributions/'+new Date().getFullYear()+'/'+id+'.'+ext;
  await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
  await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status) VALUES(?,?,?,?,?,?)').bind(id,periodId,u.id,amount,key,'pending').run();
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีรายการเงินสมทบส่งตรวจสอบ','มีสมาชิกส่งรายการชำระเงินสมทบ').run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id,JSON.stringify({period_id:periodId,amount,fee_due_at_submission:debt.feeDue})).run();
+ const member=await env.DB.prepare('SELECT display_name FROM users WHERE id=?').bind(u.id).first();
+ notifyGoogleChat(env,ctx,{mode:'card',title:'สมาชิกส่งหลักฐานเงินสมทบ',subtitle:period.title,fields:[{label:'สมาชิก',value:member?.display_name||u.username},{label:'ยอดที่ส่งตรวจสอบ',value:chatAmount(amount)},{label:'ค่าปรับคงค้างปัจจุบัน',value:chatAmount(debt.feeDue)},{label:'สถานะ',value:'รอเหรัญญิกตรวจสอบ'}],color:'#1a73e8'});
  return json({ok:true,id});
 }
 const contributionProof=url.pathname.match(/^\/api\/contributions\/proof\/([a-f0-9-]+)$/i);
