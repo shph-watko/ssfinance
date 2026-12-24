@@ -1381,24 +1381,34 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
   if(u.role!=='super_admin'&&u.role!==account.transfer_role)return json({message:'การโอนจากแหล่งเงินนี้ดำเนินการได้โดย'+(account.transfer_role==='vice_president'?'รองประธานสาขา':'เหรัญญิก')+'เท่านั้น'},403);
   for(const role of requiredRoles){const approverId=r[fieldMap[role].id];if(!approverId||approverId===r.requester_id)return json({message:'คำขอยังไม่ได้รับการอนุมัติครบถ้วน'},409)}
   const approverIds=requiredRoles.map(role=>r[fieldMap[role].id]);if(new Set(approverIds).size!==approverIds.length)return json({message:'ผู้อนุมัติแต่ละขั้นต้องเป็นคนละบัญชีผู้ใช้'},409);
-  const file=isForm?form.get('proof'):null;
-  if(!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาแนบหลักฐานการจ่าย JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
+  const files=isForm?form.getAll('proof').filter(file=>file&&typeof file.stream==='function'&&file.size>0):[];
+  if(!files.length||files.length>10||files.some(file=>file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))||files.reduce((sum,file)=>sum+file.size,0)>40*1024*1024)return json({message:'กรุณาแนบหลักฐานการจ่าย 1–10 ไฟล์ ไฟล์ละไม่เกิน 10 MB รวมไม่เกิน 40 MB (JPG, PNG หรือ PDF)'},400);
   const claim=await env.DB.prepare("UPDATE reimbursement_requests SET status='paying',source_account_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='approved_to_pay'").bind(account.id,r.id).run();
   if((claim.meta?.changes||0)!==1)return json({message:'รายการนี้กำลังดำเนินการจ่ายหรือจ่ายไปแล้ว'},409);
-  const ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='reimbursements/'+new Date().getFullYear()+'/'+r.id+'/payment.'+ext,transactionId=crypto.randomUUID();
+  const transactionId=crypto.randomUUID(),uploaded=[],attachmentStatements=[];let key=null;
   try{
-   await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
+   for(let index=0;index<files.length;index++){
+    const file=files[index],ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',fileKey='reimbursements/'+new Date().getFullYear()+'/'+r.id+'/payment-'+(index+1)+'.'+ext;
+    await env.FILES.put(fileKey,file.stream(),{httpMetadata:{contentType:file.type}});uploaded.push(fileKey);
+    if(index===0)key=fileKey;
+    else{
+     const fileId=crypto.randomUUID(),fileName=String(file.name||'หลักฐานการจ่าย').slice(0,180);
+     attachmentStatements.push(env.DB.prepare('INSERT INTO file_attachments(id,entity_type,entity_id,field,object_key,file_name,content_type,size) VALUES(?,?,?,?,?,?,?,?)').bind(fileId,'reimbursement',r.id,'payment_proof',fileKey,fileName,file.type,file.size));
+     attachmentStatements.push(env.DB.prepare('INSERT INTO file_attachments(id,entity_type,entity_id,field,object_key,file_name,content_type,size) VALUES(?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'transaction',transactionId,'proof',fileKey,fileName,file.type,file.size));
+    }
+   }
    const batch=await env.DB.batch([
     env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(transactionId,'expense',account.id,r.amount,'เบิกจ่าย',r.purpose,new Date().toISOString().slice(0,10),u.id,key),
     env.DB.prepare("UPDATE reimbursement_requests SET status='paid',paid_by=?,paid_at=CURRENT_TIMESTAMP,payment_proof_key=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='paying'").bind(u.id,key,r.id),
+    ...attachmentStatements,
     env.DB.prepare('INSERT INTO reimbursement_approvals(id,request_id,actor_id,stage,decision,note) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),r.id,u.id,'approved_to_pay','pay','บันทึกการจ่ายเงินจริง'),
-    env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'pay','reimbursement',r.id,JSON.stringify({transaction_id:transactionId,account_id:account.id,source_purpose:account.purpose,transfer_role:account.transfer_role,amount:r.amount,requester_role:requester.role,approvers:Object.fromEntries(requiredRoles.map(role=>[role,r[fieldMap[role].id]]))})),
+    env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'pay','reimbursement',r.id,JSON.stringify({transaction_id:transactionId,account_id:account.id,source_purpose:account.purpose,transfer_role:account.transfer_role,amount:r.amount,proof_count:files.length,requester_role:requester.role,approvers:Object.fromEntries(requiredRoles.map(role=>[role,r[fieldMap[role].id]]))})),
     env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'ผลการดำเนินการเบิกจ่าย','คำขอเบิกของท่านได้รับการโอนเงินจาก '+account.purpose+' เรียบร้อยแล้ว')
    ]);
    if((batch[1]?.meta?.changes||0)!==1)throw new Error('Payout status update was not applied');
-   return json({ok:true,status:'paid'});
+   return json({ok:true,status:'paid',proof_count:files.length});
   }catch(error){
-   try{await env.FILES.delete(key)}catch(_){}
+   for(const fileKey of uploaded)try{await env.FILES.delete(fileKey)}catch(_){}
    await env.DB.prepare("UPDATE reimbursement_requests SET status='approved_to_pay',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='paying'").bind(r.id).run();
    throw error;
   }
@@ -1432,9 +1442,12 @@ const reimbursementProof=url.pathname.match(/^\/api\/reimbursements\/proof\/([a-
 if(reimbursementProof&&request.method==='GET'){
  const r=await env.DB.prepare('SELECT id,requester_id,proof_key,payment_proof_key FROM reimbursement_requests WHERE id=?').bind(reimbursementProof[1]).first();if(!r)return json({message:'ไม่พบเอกสาร'},404);
  if(r.requester_id!==u.id&&!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูเอกสารนี้'},403);
- const key=url.searchParams.get('kind')==='payment'?r.payment_proof_key:r.proof_key;if(!key)return json({message:'ไม่พบไฟล์เอกสาร'},404);
+ const kind=url.searchParams.get('kind')==='payment'?'payment_proof':'request_proof',attachmentId=url.searchParams.get('attachment_id');
+ let key=kind==='payment'?r.payment_proof_key:r.proof_key,contentType=null,fileName='เอกสารประกอบ';
+ if(attachmentId){const attachment=await env.DB.prepare('SELECT object_key,content_type,file_name FROM file_attachments WHERE id=? AND entity_type=? AND entity_id=? AND field=?').bind(attachmentId,'reimbursement',r.id,kind).first();if(!attachment)return json({message:'ไม่พบไฟล์เอกสาร'},404);key=attachment.object_key;contentType=attachment.content_type;fileName=attachment.file_name}
+ if(!key)return json({message:'ไม่พบไฟล์เอกสาร'},404);
  const object=await env.FILES.get(key);if(!object)return json({message:'ไม่พบไฟล์เอกสาร'},404);
- return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+ return new Response(object.body,{headers:{'content-type':contentType||object.httpMetadata?.contentType||'application/octet-stream','content-disposition':"inline; filename*=UTF-8''"+encodeURIComponent(fileName),'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 }
 if(url.pathname==='/api/projects'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT p.*,u.display_name owner_name,COALESCE(SUM(CASE WHEN t.type="expense" THEN t.amount ELSE 0 END),0) spent_amount FROM projects p LEFT JOIN users u ON u.id=p.owner_id LEFT JOIN transactions t ON t.project_id=p.id GROUP BY p.id ORDER BY p.created_at DESC').all();
