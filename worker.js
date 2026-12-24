@@ -211,13 +211,14 @@ async function renderContributions(){
  const isReviewer=['super_admin','treasurer'].includes(window.ssUser.role),canCreate=['super_admin','treasurer'].includes(window.ssUser.role);
  const statusLabel={pending:'รอตรวจสอบ',approved:'ชำระเรียบร้อย',rejected:'ไม่อนุมัติ'};
  const pRows=periods.map(p=>'<tr><td>'+esc(p.title)+'</td><td>'+esc(p.week_start)+'</td><td>'+esc(p.due_at)+'</td><td>'+money(p.amount)+'</td><td>'+money(p.my_paid||0)+'</td><td>'+money(p.my_due||0)+'</td><td>'+money(p.late_fee||0)+'</td><td>'+money(p.my_pending||0)+'</td></tr>');
- const payRows=payments.map(p=>'<tr><td>'+esc(p.member_name||'ฉัน')+'</td><td>'+esc(p.period_title)+'</td><td>'+money(p.amount)+'</td><td>'+esc(statusLabel[p.status]||p.status)+'</td><td>'+esc(p.submitted_at||'-')+'</td><td>'+esc(p.reviewed_at||'-')+'</td><td>'+(p.proof_key?'<a href="/api/contributions/proof/'+encodeURIComponent(p.id)+'" target="_blank" rel="noopener">ดูหลักฐาน</a>':'—')+'</td><td>'+(p.status==='pending'&&isReviewer?'<button class="action" data-pay="'+esc(p.id)+'" data-decision="approved">ยืนยันชำระ</button> <button class="action danger" data-pay="'+esc(p.id)+'" data-decision="rejected">ไม่อนุมัติ</button>':'—')+'</td></tr>');
+ const payRows=payments.map(p=>'<tr><td>'+esc(p.member_name||'ฉัน')+'</td><td>'+esc(p.period_title)+'</td><td><span class="money-positive">'+money(p.amount)+'</span></td><td>'+esc(statusLabel[p.status]||p.status)+'</td><td>'+esc(p.submitted_at||'-')+'</td><td>'+esc(p.reviewed_at||'-')+'</td><td>'+(p.proof_key?'<a href="/api/contributions/proof/'+encodeURIComponent(p.id)+'" target="_blank" rel="noopener">ดูหลักฐาน</a>':'—')+'</td><td>'+(p.status==='pending'&&isReviewer?'<button class="action" data-pay="'+esc(p.id)+'" data-decision="approved">ยืนยันชำระ</button> <button class="action danger" data-pay="'+esc(p.id)+'" data-decision="rejected">ไม่อนุมัติ</button>':'')+(window.ssUser.role==='super_admin'?'<button class="action danger" data-contribution-delete="'+esc(p.id)+'">ลบประวัติ</button>':'—')+'</td></tr>');
  const createForm=canCreate?'<section class="card"><h3>กำหนดรอบเงินสมทบประจำสัปดาห์</h3><p class="muted">ระบบกำหนดรอบตามวันจันทร์ และใช้ยอด/กำหนดชำระจากการตั้งค่าระบบ</p><form id="periodForm"><label>ชื่อรอบ</label><input class="field" name="title" required placeholder="เช่น เงินสมทบสัปดาห์วันที่ 28 ธันวาคม"><label>วันที่เริ่มรอบ (วันจันทร์)</label><input class="field" type="date" name="week_start" required value="'+nextDueAt(settings.contribution_due_day,settings.contribution_due_time).slice(0,10)+'"><label>กำหนดชำระ</label><input class="field" type="datetime-local" name="due_at" required value="'+nextDueAt(settings.contribution_due_day,settings.contribution_due_time)+'"><label>ยอดเงินสมทบ (บาท)</label><input class="field" type="number" name="amount" min="0" step="0.01" required value="'+esc(settings.contribution_amount||'0')+'"><button class="primary">สร้างรอบเงินสมทบ</button></form></section>':'';
  const memberOpenPeriods=periods.filter(p=>Number(p.my_due||0)>0||Number(p.my_pending||0)>0);const payForm=memberOpenPeriods.length?'<section class="card"><h3>ส่งหลักฐานการชำระเงินสมทบ</h3><form id="payForm"><label>สัปดาห์ที่ชำระ</label><select class="field" name="period_id" required>'+memberOpenPeriods.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+' — '+esc(p.week_start)+'</option>').join('')+'</select><label>จำนวนเงินที่โอน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน (บาท)" required><label>แนบสลิปการโอน (JPG, PNG หรือ PDF ไม่เกิน 10 MB)</label><input class="field" type="file" name="proof" accept="image/jpeg,image/png,application/pdf" required><button class="primary">ส่งหลักฐานให้เหรัญญิกตรวจสอบ</button></form></section>':'<section class="card"><p class="muted">ไม่มีสัปดาห์ที่รอชำระหรือรอตรวจสอบในขณะนี้ หากชำระครบและได้รับการยืนยันแล้ว รอบสัปดาห์นั้นจะไม่แสดงในรายการเลือกชำระอีก</p></section>';
  page('เงินสมทบสาขา','ชำระเงินสมทบประจำวันจันทร์ ส่งสลิป และติดตามประวัติของตนเอง',createForm+(!isReviewer?payForm:'')+'<section class="card"><h3>ยอดเงินสมทบรายสัปดาห์</h3>'+table(['สัปดาห์','วันที่เริ่ม','ครบกำหนด','ยอดที่กำหนด','ชำระแล้ว','ค้างชำระ','ค่าปรับ','รอตรวจสอบ'],pRows)+'</section><section class="card"><h3>'+(isReviewer?'รายการส่งเงินสมทบจากสมาชิก':'ประวัติการส่งเงินสมทบของฉัน')+'</h3>'+table(['สมาชิก','สัปดาห์','จำนวนเงิน','สถานะ','วันที่ส่ง','วันที่ตรวจสอบ','หลักฐาน','การดำเนินการ'],payRows)+'</section>');
  const pf=document.getElementById('periodForm');if(pf)pf.onsubmit=async e=>{e.preventDefault();try{await api('/contributions',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(pf)))});notify('สร้างรอบเงินสมทบเรียบร้อยแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถสร้างรอบเงินสมทบได้','error')}};
  const sf=document.getElementById('payForm');if(sf)sf.onsubmit=async e=>{e.preventDefault();try{const response=await fetch('/api/contributions/pay',{method:'POST',body:new FormData(sf)});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถส่งหลักฐานได้')}notify('ส่งหลักฐานเรียบร้อยแล้ว รอเหรัญญิกตรวจสอบ');renderContributions()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
  document.querySelectorAll('[data-pay]').forEach(button=>button.onclick=async()=>{try{await api('/contributions/review',{method:'POST',body:JSON.stringify({payment_id:button.dataset.pay,status:button.dataset.decision})});notify('บันทึกผลการตรวจสอบแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถตรวจสอบรายการได้','error')}});
+ document.querySelectorAll('[data-contribution-delete]').forEach(button=>button.onclick=async()=>{const ok=await Swal.fire({icon:'warning',title:'ยืนยันการลบประวัติเงินสมทบ',text:'รายการชำระ หลักฐาน และรายการเงินสมทบที่บันทึกเข้าบัญชีจะถูกลบถาวร',showCancelButton:true,confirmButtonText:'ลบประวัติ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(x=>x.isConfirmed);if(!ok)return;try{await api('/contributions/payment',{method:'DELETE',body:JSON.stringify({id:button.dataset.contributionDelete})});notify('ลบประวัติเงินสมทบเรียบร้อยแล้ว');renderContributions()}catch(error){notify(error.message||'ไม่สามารถลบประวัติได้','error')}});
 }
 async function renderReimbursements(){
  const role=window.ssUser.role,isMember=role==='member',isSuper=role==='super_admin';
@@ -1223,6 +1224,19 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id).run();
  return json({ok:true,id});
 }
+if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบประวัติเงินสมทบได้'},403);
+ const v=await request.json(),id=String(v.id||''),payment=await env.DB.prepare('SELECT id,proof_key,status FROM contribution_payments WHERE id=?').bind(id).first();
+ if(!payment)return json({message:'ไม่พบประวัติเงินสมทบ'},404);
+ if(payment.proof_key)try{await env.FILES.delete(payment.proof_key)}catch(_){}
+ const transactions=await env.DB.prepare("SELECT id,proof_key FROM transactions WHERE type='contribution' AND description=?").bind('เงินสมทบสาขา '+id).all();
+ for(const tx of transactions.results||[]){if(tx.proof_key&&tx.proof_key!==payment.proof_key)try{await env.FILES.delete(tx.proof_key)}catch(_){}await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(tx.id).run();}
+ await env.DB.batch([
+  env.DB.prepare("DELETE FROM audit_logs WHERE entity='contribution_payment' AND entity_id=?").bind(id),
+  env.DB.prepare('DELETE FROM contribution_payments WHERE id=?').bind(id)
+ ]);
+ return json({ok:true});
+}
 if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
  const form=await request.formData(),periodId=String(form.get('period_id')||''),amount=Math.round(Number(form.get('amount'))*100),file=form.get('proof');
  if(!periodId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบจำนวนเงินและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
@@ -1489,6 +1503,13 @@ if(url.pathname==='/api/settings'&&request.method==='POST'){
 }
 if(url.pathname==='/api/notifications'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT * FROM notifications WHERE user_id IS NULL OR user_id=? ORDER BY created_at DESC LIMIT 100').bind(u.id).all();return json({items:rows.results||[]});
+}
+if(url.pathname==='/api/audit'&&request.method==='DELETE'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบประวัติได้'},403);
+ const v=await request.json(),id=String(v.id||'');if(!id)return json({message:'กรุณาระบุประวัติที่ต้องการลบ'},400);
+ const result=await env.DB.prepare('DELETE FROM audit_logs WHERE id=?').bind(id).run();
+ if((result.meta?.changes||0)!==1)return json({message:'ไม่พบประวัติที่ต้องการลบ'},404);
+ return json({ok:true});
 }
 if(url.pathname==='/api/audit'&&request.method==='GET'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดูประวัติระบบ'},403);
