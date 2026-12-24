@@ -1237,51 +1237,63 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  return json({ok:true});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
- const admin=['super_admin','president','treasurer'].includes(u.role);
- const sql=admin?"SELECT r.*,req.display_name requester_name,tre.display_name treasurer_name,pres.display_name president_name FROM reimbursement_requests r JOIN users req ON req.id=r.requester_id LEFT JOIN users tre ON tre.id=r.treasurer_id LEFT JOIN users pres ON pres.id=r.president_id ORDER BY r.created_at DESC LIMIT 300":"SELECT r.*,req.display_name requester_name,tre.display_name treasurer_name,pres.display_name president_name FROM reimbursement_requests r JOIN users req ON req.id=r.requester_id LEFT JOIN users tre ON tre.id=r.treasurer_id LEFT JOIN users pres ON pres.id=r.president_id WHERE r.requester_id=? ORDER BY r.created_at DESC";
+ const admin=['super_admin','president','vice_president','treasurer'].includes(u.role);
+ const base="SELECT r.*,req.display_name requester_name,req.role requester_role,tre.display_name treasurer_name,vice.display_name vice_president_name,pres.display_name president_name,a.bank_name source_bank_name,a.purpose source_purpose,a.transfer_role FROM reimbursement_requests r JOIN users req ON req.id=r.requester_id LEFT JOIN users tre ON tre.id=r.treasurer_id LEFT JOIN users vice ON vice.id=r.vice_president_id LEFT JOIN users pres ON pres.id=r.president_id LEFT JOIN bank_accounts a ON a.id=r.source_account_id";
+ const sql=admin?base+" ORDER BY r.created_at DESC LIMIT 300":base+" WHERE r.requester_id=? ORDER BY r.created_at DESC";
  const rows=admin?await env.DB.prepare(sql).all():await env.DB.prepare(sql).bind(u.id).all();
  return json({items:rows.results||[]});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='POST'){
- const form=await request.formData(),purpose=String(form.get('purpose')||'').trim(),amount=Math.round(Number(form.get('amount'))*100),requestedDate=String(form.get('requested_date')||''),file=form.get('proof');
- if(!purpose||!requestedDate||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบข้อมูลและแนบเอกสาร JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
+ const form=await request.formData(),purpose=String(form.get('purpose')||'').trim(),amount=Math.round(Number(form.get('amount'))*100),requestedDate=String(form.get('requested_date')||''),sourceAccountId=String(form.get('source_account_id')||''),file=form.get('proof');
+ if(!purpose||!requestedDate||!sourceAccountId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาระบุวัตถุประสงค์ แหล่งเงิน จำนวนเงิน วันที่ และแนบเอกสารให้ครบถ้วน'},400);
+ const source=await env.DB.prepare('SELECT id,bank_name,purpose,transfer_role FROM bank_accounts WHERE id=? AND active=1').bind(sourceAccountId).first();
+ if(!source)return json({message:'ไม่พบแหล่งเงินหรือบัญชีที่เลือก'},404);
+ const requiredRoles=['treasurer','vice_president','president'].filter(role=>role!==u.role);
+ const firstStage=requiredRoles[0]||'treasurer',initialStatus='pending_'+firstStage;
  const id=crypto.randomUUID(),ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='reimbursements/'+new Date().getFullYear()+'/'+id+'/request.'+ext;
  await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
- await env.DB.prepare('INSERT INTO reimbursement_requests(id,requester_id,purpose,amount,requested_date,status,proof_key) VALUES(?,?,?,?,?,?,?)').bind(id,u.id,purpose,amount,requestedDate,'pending_treasurer',key).run();
- await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีคำขอเบิกจ่ายใหม่','มีคำขอเบิกจ่ายส่งให้เหรัญญิกตรวจสอบ').run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','reimbursement',id,JSON.stringify({purpose,amount})).run();
- return json({ok:true,id});
+ await env.DB.prepare('INSERT INTO reimbursement_requests(id,requester_id,purpose,amount,requested_date,status,proof_key,source_account_id) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,purpose,amount,requestedDate,initialStatus,key,sourceAccountId).run();
+ await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีคำขอเบิกจ่ายใหม่','มีคำขอเบิกจาก '+source.purpose+' ส่งให้กรรมการตรวจสอบตามลำดับ').run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','reimbursement',id,JSON.stringify({purpose,amount,source_account_id:sourceAccountId,source_purpose:source.purpose,transfer_role:source.transfer_role,initial_status:initialStatus})).run();
+ return json({ok:true,id,status:initialStatus});
 }
 if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  const isForm=(request.headers.get('content-type')||'').includes('multipart/form-data'),form=isForm?await request.formData():null,v=isForm?Object.fromEntries(form.entries()):await request.json(),r=await env.DB.prepare('SELECT * FROM reimbursement_requests WHERE id=?').bind(v.request_id).first();
  if(!r)return json({message:'ไม่พบคำขอเบิกจ่าย'},404);
+ const requester=await env.DB.prepare('SELECT id,role FROM users WHERE id=?').bind(r.requester_id).first();
+ if(!requester)return json({message:'ไม่พบข้อมูลผู้ขอเบิก'},404);
+ const requiredRoles=['treasurer','vice_president','president'].filter(role=>role!==requester.role);
+ const fieldMap={treasurer:{id:'treasurer_id',at:'treasurer_at'},vice_president:{id:'vice_president_id',at:'vice_president_at'},president:{id:'president_id',at:'president_at'}};
+ const stageRole=String(r.status||'').startsWith('pending_')?String(r.status).slice(8):'';
  let next=r.status,stage=r.status;
  if(v.action==='reject'){
-  const allowed=(r.status==='pending_treasurer'&&['super_admin','treasurer'].includes(u.role))||(r.status==='pending_president'&&['super_admin','president'].includes(u.role)&&r.treasurer_id&&r.treasurer_id!==u.id);
-  if(!allowed)return json({message:'ไม่มีสิทธิ์ปฏิเสธคำขอในขั้นตอนนี้'},403);
+  const allowed=u.role==='super_admin'||(requiredRoles.includes(stageRole)&&u.role===stageRole&&u.id!==r.requester_id);
+  if(!allowed)return json({message:'ผู้ขอเบิกไม่สามารถปฏิเสธหรืออนุมัติคำขอของตนเองได้ และต้องดำเนินการตามลำดับผู้อนุมัติ'},403);
   const rejected=await env.DB.prepare("UPDATE reimbursement_requests SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?").bind(r.id,r.status).run();
   if((rejected.meta?.changes||0)!==1)return json({message:'สถานะคำขอเปลี่ยนแปลงแล้ว กรุณาโหลดข้อมูลใหม่'},409);
   next='rejected';
  }else if(v.action==='approve'){
-  if(r.status==='pending_treasurer'){
-   if(u.role!=='treasurer')return json({message:'ต้องให้ผู้ใช้ตำแหน่งเหรัญญิกตรวจสอบก่อน'},403);
-   const updated=await env.DB.prepare("UPDATE reimbursement_requests SET status='pending_president',treasurer_id=?,treasurer_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_treasurer'").bind(u.id,r.id).run();
-   if((updated.meta?.changes||0)!==1)return json({message:'คำขอนี้ถูกดำเนินการไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
-   next='pending_president';
-  }else if(r.status==='pending_president'){
-   if(u.role!=='president')return json({message:'ต้องให้ผู้ใช้ตำแหน่งประธานสาขาอนุมัติ'},403);
-   if(!r.treasurer_id)return json({message:'ต้องผ่านการตรวจสอบจากเหรัญญิกก่อน'},409);
-   if(r.treasurer_id===u.id)return json({message:'ผู้ตรวจสอบและผู้อนุมัติต้องเป็นคนละบัญชีผู้ใช้'},409);
-   const updated=await env.DB.prepare("UPDATE reimbursement_requests SET status='approved_to_pay',president_id=?,president_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_president' AND treasurer_id=? AND treasurer_id<>?").bind(u.id,r.id,r.treasurer_id,u.id).run();
-   if((updated.meta?.changes||0)!==1)return json({message:'คำขอนี้ถูกดำเนินการไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
-   next='approved_to_pay';
-  }else return json({message:'ไม่มีสิทธิ์อนุมัติในขั้นตอนนี้'},403);
+  if(!fieldMap[stageRole]||!requiredRoles.includes(stageRole))return json({message:'คำขอนี้ไม่มีขั้นอนุมัติที่ตรงกับสถานะปัจจุบัน'},409);
+  if(u.role!==stageRole)return json({message:'คำขอนี้รอการอนุมัติจาก'+({treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[stageRole])},403);
+  if(u.id===r.requester_id)return json({message:'ไม่สามารถอนุมัติคำขอเบิกของตนเองได้'},403);
+  const currentIndex=requiredRoles.indexOf(stageRole);
+  for(const priorRole of requiredRoles.slice(0,currentIndex)){
+   if(!r[fieldMap[priorRole].id])return json({message:'ต้องได้รับการอนุมัติจาก'+({treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[priorRole])+'ก่อน'},409);
+  }
+  const nextRole=requiredRoles[currentIndex+1]||null;
+  next=nextRole?'pending_'+nextRole:'approved_to_pay';
+  const fields=fieldMap[stageRole];
+  const updated=await env.DB.prepare('UPDATE reimbursement_requests SET status=?, '+fields.id+'=?, '+fields.at+'=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=? AND '+fields.id+' IS NULL').bind(next,u.id,r.id,r.status).run();
+  if((updated.meta?.changes||0)!==1)return json({message:'คำขอนี้ถูกดำเนินการไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
  }else if(v.action==='pay'){
-  if(r.status!=='approved_to_pay'||!r.treasurer_id||!r.president_id||r.treasurer_id===r.president_id||!['super_admin','treasurer'].includes(u.role))return json({message:'ต้องได้รับการยืนยันจากเหรัญญิกและประธานคนละบัญชีก่อนจ่ายเงินจริง'},403);
+  const sourceId=r.source_account_id||String(v.account_id||''),account=await env.DB.prepare('SELECT id,bank_name,purpose,transfer_role FROM bank_accounts WHERE id=? AND active=1').bind(sourceId).first();
+  if(r.status!=='approved_to_pay'||!account)return json({message:'คำขอต้องผ่านการอนุมัติครบทุกขั้น และต้องมีแหล่งเงินที่ใช้งานได้'},403);
+  if(u.role!=='super_admin'&&u.role!==account.transfer_role)return json({message:'การโอนจากแหล่งเงินนี้ดำเนินการได้โดย'+(account.transfer_role==='vice_president'?'รองประธานสาขา':'เหรัญญิก')+'เท่านั้น'},403);
+  for(const role of requiredRoles){const approverId=r[fieldMap[role].id];if(!approverId||approverId===r.requester_id)return json({message:'คำขอยังไม่ได้รับการอนุมัติครบถ้วน'},409)}
+  const approverIds=requiredRoles.map(role=>r[fieldMap[role].id]);if(new Set(approverIds).size!==approverIds.length)return json({message:'ผู้อนุมัติแต่ละขั้นต้องเป็นคนละบัญชีผู้ใช้'},409);
   const file=isForm?form.get('proof'):null;
-  if(!v.account_id||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาเลือกบัญชีและแนบหลักฐานการจ่าย JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
-  const account=await env.DB.prepare('SELECT id FROM bank_accounts WHERE id=? AND active=1').bind(v.account_id).first();if(!account)return json({message:'ไม่พบบัญชีธนาคาร'},404);
-  const claim=await env.DB.prepare("UPDATE reimbursement_requests SET status='paying',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='approved_to_pay' AND treasurer_id=? AND president_id=? AND treasurer_id<>president_id").bind(r.id,r.treasurer_id,r.president_id).run();
+  if(!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาแนบหลักฐานการจ่าย JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
+  const claim=await env.DB.prepare("UPDATE reimbursement_requests SET status='paying',source_account_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='approved_to_pay'").bind(account.id,r.id).run();
   if((claim.meta?.changes||0)!==1)return json({message:'รายการนี้กำลังดำเนินการจ่ายหรือจ่ายไปแล้ว'},409);
   const ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='reimbursements/'+new Date().getFullYear()+'/'+r.id+'/payment.'+ext,transactionId=crypto.randomUUID();
   try{
@@ -1290,8 +1302,8 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
     env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(transactionId,'expense',account.id,r.amount,'เบิกจ่าย',r.purpose,new Date().toISOString().slice(0,10),u.id,key),
     env.DB.prepare("UPDATE reimbursement_requests SET status='paid',paid_by=?,paid_at=CURRENT_TIMESTAMP,payment_proof_key=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='paying'").bind(u.id,key,r.id),
     env.DB.prepare('INSERT INTO reimbursement_approvals(id,request_id,actor_id,stage,decision,note) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),r.id,u.id,'approved_to_pay','pay','บันทึกการจ่ายเงินจริง'),
-    env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'pay','reimbursement',r.id,JSON.stringify({transaction_id:transactionId,account_id:account.id,amount:r.amount,treasurer_id:r.treasurer_id,president_id:r.president_id})),
-    env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'จ่ายเงินตามคำขอเบิกแล้ว','คำขอ '+r.id+' ได้รับการจ่ายเงินเรียบร้อยแล้ว')
+    env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'pay','reimbursement',r.id,JSON.stringify({transaction_id:transactionId,account_id:account.id,source_purpose:account.purpose,transfer_role:account.transfer_role,amount:r.amount,requester_role:requester.role,approvers:Object.fromEntries(requiredRoles.map(role=>[role,r[fieldMap[role].id]]))})),
+    env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'ผลการดำเนินการเบิกจ่าย','คำขอเบิกของท่านได้รับการโอนเงินจาก '+account.purpose+' เรียบร้อยแล้ว')
    ]);
    if((batch[1]?.meta?.changes||0)!==1)throw new Error('Payout status update was not applied');
    return json({ok:true,status:'paid'});
@@ -1302,9 +1314,29 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
   }
  }else return json({message:'ไม่รู้จักคำสั่ง'},400);
  await env.DB.prepare('INSERT INTO reimbursement_approvals(id,request_id,actor_id,stage,decision,note) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),r.id,u.id,stage,v.action,String(v.note||'')).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.action,'reimbursement',r.id,JSON.stringify({from:stage,to:next,treasurer_id:r.treasurer_id,president_id:r.president_id})).run();
- await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่าย '+r.id+' เปลี่ยนสถานะเป็น '+next).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.action,'reimbursement',r.id,JSON.stringify({from:stage,to:next,requester_id:r.requester_id,requester_role:requester.role,treasurer_id:r.treasurer_id,vice_president_id:r.vice_president_id,president_id:r.president_id})).run();
+ await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่ายของท่านเปลี่ยนสถานะเป็น '+next).run();
  return json({ok:true,status:next});
+}
+if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบคำขอเบิกจ่ายได้'},403);
+ const v=await request.json(),id=String(v.id||''),r=await env.DB.prepare('SELECT * FROM reimbursement_requests WHERE id=?').bind(id).first();
+ if(!r)return json({message:'ไม่พบคำขอเบิกจ่าย'},404);
+ const audit=await env.DB.prepare("SELECT details FROM audit_logs WHERE entity='reimbursement' AND entity_id=? AND action='pay'").bind(id).all();
+ let transactionIds=[];for(const row of audit.results||[])try{const details=JSON.parse(row.details||'{}');if(details.transaction_id)transactionIds.push(details.transaction_id)}catch(_){}
+ const files=[r.proof_key,r.payment_proof_key].filter(Boolean);
+ for(const key of files)try{await env.FILES.delete(key)}catch(_){}
+ for(const transactionId of transactionIds){
+  const tx=await env.DB.prepare('SELECT proof_key FROM transactions WHERE id=?').bind(transactionId).first();
+  if(tx?.proof_key&&!files.includes(tx.proof_key))try{await env.FILES.delete(tx.proof_key)}catch(_){}
+  await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(transactionId).run();
+ }
+ await env.DB.batch([
+  env.DB.prepare('DELETE FROM reimbursement_approvals WHERE request_id=?').bind(id),
+  env.DB.prepare("DELETE FROM audit_logs WHERE entity='reimbursement' AND entity_id=?").bind(id),
+  env.DB.prepare('DELETE FROM reimbursement_requests WHERE id=?').bind(id)
+ ]);
+ return json({ok:true});
 }
 const reimbursementProof=url.pathname.match(/^\/api\/reimbursements\/proof\/([a-f0-9-]+)$/i);
 if(reimbursementProof&&request.method==='GET'){
