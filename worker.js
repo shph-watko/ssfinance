@@ -1468,6 +1468,7 @@ async function ensureGoogleChatAppInSpace(config){
  catch(error){if(/already exists|already a member|ALREADY_EXISTS/i.test(String(error.message||error)))return null;throw new Error('ยังเพิ่มแอป SSFinance เข้าห้องแชทอัตโนมัติไม่ได้ กรุณาเปิด Google Chat > ชื่อห้อง > จัดการแอป แล้วเพิ่ม SSFinance เป็นสมาชิก (รายละเอียด: '+String(error.message||error)+')')}
 }
 async function listGoogleChatMembers(config){
+ const space=googleChatSpaceName(config.spaceName),members=[];
  let pageToken='';
  for(let page=0;page<20;page++){
   const params=new URLSearchParams({pageSize:'1000',filter:'member.type = "HUMAN"'});
