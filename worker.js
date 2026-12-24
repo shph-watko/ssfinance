@@ -696,7 +696,7 @@ function archiveRoleLabel(value){
  return labels[String(value||'')]||String(value||'-');
 }
 function archiveActionLabel(value){
- const labels={login:'เข้าสู่ระบบ',logout:'ออกจากระบบ',create:'สร้างรายการ',update:'แก้ไขข้อมูล',delete:'ลบรายการ',delete_access:'ปิดบัญชีผู้ใช้',approve:'อนุมัติรายการ',reject:'ไม่อนุมัติรายการ',migration:'ปรับปรุงระบบ',publish:'เผยแพร่ข้อมูล',archive:'สำรองข้อมูลย้อนหลัง',restore:'กู้คืนข้อมูล',upload:'อัปโหลดเอกสาร',download:'ดาวน์โหลดเอกสาร',auto_create:'ระบบสร้างรายการอัตโนมัติ',password_reset:'รีเซ็ตรหัสผ่าน',pay:'บันทึกการโอนเงินจริง',import:'นำเข้าข้อมูล',review:'ตรวจสอบรายการ'};
+ const labels={login:'เข้าสู่ระบบ',logout:'ออกจากระบบ',create:'สร้างข้อมูลใหม่',update:'แก้ไขข้อมูล',update_role:'เปลี่ยนระดับสิทธิ์บัญชีผู้ใช้',delete:'ลบข้อมูล',delete_access:'ปิดบัญชีผู้ใช้',approve:'อนุมัติรายการ',reject:'ไม่อนุมัติรายการ',migration:'ปรับปรุงระบบ',publish:'เผยแพร่ข้อมูล',archive:'สำรองข้อมูลย้อนหลัง',restore:'กู้คืนข้อมูลย้อนหลัง',upload:'อัปโหลดเอกสาร',download:'ดาวน์โหลดเอกสาร',auto_create:'ระบบสร้างรายการอัตโนมัติ',password_reset:'รีเซ็ตรหัสผ่านสมาชิก',pay:'บันทึกการโอนเงินจริง',import:'นำเข้าข้อมูล',review:'ตรวจสอบรายการ',submit:'ส่งหลักฐานการชำระเงิน',approved:'ยืนยันการชำระเงิน'};
  return labels[String(value||'').toLowerCase()]||String(value||'ดำเนินการ').replace(/_/g,' ');
 }
 function archiveEntityLabel(value){
@@ -722,7 +722,11 @@ function archiveStageLabel(value){
 function archivePersonName(id,users){
  if(!id)return '-';
  const person=(users||[]).find(x=>x.id===id||x.username===id||x.student_id===id);
- return person?(person.display_name||person.username||person.student_id||String(id)):String(id);
+ if(!person)return 'ผู้ใช้งานที่ไม่มีข้อมูลในคลัง';
+ const username=person.username||person.student_id||'';
+ const role=person.role?archiveRoleLabel(person.role):'';
+ const display=person.display_name&&person.display_name!==username?person.display_name:role||person.display_name||username;
+ return display+(username&&display!==username?' ('+username+')':'');
 }
 function archiveAccountName(id,accounts){
  if(!id)return '-';
@@ -731,29 +735,89 @@ function archiveAccountName(id,accounts){
 }
 function archiveAuditDetails(item,users,accounts){
  const raw=item.details;
- if(!raw){return item.action==='login'||item.entity==='session'?'เข้าสู่ระบบสำเร็จ':'ไม่มีรายละเอียดเพิ่มเติม'}
- let data=raw;if(typeof raw==='string'){try{data=JSON.parse(raw)}catch(_){return raw}}
+ if(raw===null||raw===undefined||raw===''){
+  if(item.entity==='session'&&item.action==='login')return 'เข้าสู่ระบบสำเร็จ';
+  if(item.entity==='session'&&item.action==='logout')return 'ออกจากระบบเรียบร้อยแล้ว';
+  if(item.entity==='contribution_payment'&&item.action==='submit')return 'สมาชิกส่งหลักฐานการชำระเงินสมทบแล้ว';
+  if(item.entity==='contribution_period'&&item.action==='create')return 'สร้างรอบเงินสมทบใหม่แล้ว';
+  if(item.entity==='reimbursement'&&item.action==='create')return 'ส่งคำขอเบิกจ่ายแล้ว';
+  return 'ไม่มีรายละเอียดเพิ่มเติม';
+ }
+ let data=raw;
+ if(typeof raw==='string'){try{data=JSON.parse(raw)}catch(_){return String(raw)}}
  if(!data||typeof data!=='object')return String(data);
- if(Array.isArray(data))return data.filter(x=>Array.isArray(x)&&x.length>1).map(([key,value])=>({contribution_amount:'เงินสมทบ',late_fee_per_day:'ค่าปรับต่อวัน',contribution_due_day:'วันครบกำหนดชำระ',contribution_due_time:'เวลาครบกำหนด'}[key]||auditDetailLabel(key))+' : '+auditValueLabel(key,value)).join(' • ')||'ปรับปรุงข้อมูลระบบ';
- if(item.action==='password_reset')return 'ผู้ดูแลระบบเปลี่ยนรหัสผ่านให้บัญชี '+String(data.target_username||'สมาชิก')+' เมื่อ '+String(data.changed_at||'ไม่ระบุเวลา');
- if(item.action==='publish'&&item.entity==='financial_year')return 'เปลี่ยนปีการเงินจาก พ.ศ. '+String(data.from_year||'-')+' เป็น พ.ศ. '+String(data.to_year||'-');
- const labels={title:'หัวข้อ',purpose:'วัตถุประสงค์',description:'รายละเอียด',amount:'จำนวนเงิน',type:'ประเภทรายการ',category:'หมวดหมู่',status:'สถานะ',from_year:'ปีการเงินเดิม',to_year:'ปีการเงินใหม่',source_purpose:'แหล่งเงิน',transfer_role:'ผู้รับผิดชอบการโอน',requester_role:'ตำแหน่งผู้ขอ',target_username:'บัญชีผู้ใช้',username:'ชื่อผู้ใช้',display_name:'ชื่อที่แสดง',proof_count:'จำนวนไฟล์หลักฐาน',recipient_count:'จำนวนผู้รับ',changed_at:'วันเวลาที่เปลี่ยนรหัสผ่าน',bank_name:'ธนาคาร',account_name:'ชื่อบัญชี',account_number:'เลขที่บัญชี',purpose:'ชื่อแหล่งเงิน/วัตถุประสงค์'};
- const hidden=new Set(['id','user_id','request_id','transaction_id','account_id','source_account_id','entity_id','password','password_hash','token','secret','object_key','proof_key','image_key','attachment_key','archive_key','checksum','before_id','after_id']);
+ if(Array.isArray(data)){
+  const parts=data.filter(x=>Array.isArray(x)&&x.length>1).map(([key,value])=>({contribution_amount:'เงินสมทบ',late_fee_per_day:'ค่าปรับต่อวัน',contribution_due_day:'วันครบกำหนดชำระ',contribution_due_time:'เวลาครบกำหนด'}[key]||auditDetailLabel(key))+' : '+auditValueLabel(key,value));
+  return parts.join(' • ')||'ปรับปรุงการตั้งค่าระบบ';
+ }
+ if(item.entity==='user'){
+  const before=data.before||{},after=data.after||{};
+  if(before.role&&after.role&&before.role!==after.role)return 'เปลี่ยนสิทธิ์บัญชี '+(after.username||before.username||'ผู้ใช้')+' จาก '+archiveRoleLabel(before.role)+' เป็น '+archiveRoleLabel(after.role);
+  if(before.username&&after.username&&before.username!==after.username)return 'เปลี่ยนชื่อผู้ใช้จาก '+before.username+' เป็น '+after.username;
+  if(data.display_name)return 'เพิ่มบัญชีผู้ใช้ '+data.display_name+(data.student_id?' (รหัสสมาชิก '+data.student_id+')':'')+(data.role?' และกำหนดสิทธิ์เป็น '+archiveRoleLabel(data.role):'');
+  if(data.target_username)return 'รีเซ็ตรหัสผ่านของบัญชี '+data.target_username+' แล้ว';
+ }
+ if(item.entity==='financial_year'){
+  if(data.from_year!==undefined&&data.to_year!==undefined)return 'เปลี่ยนปีการเงินจาก พ.ศ. '+data.from_year+' เป็น พ.ศ. '+data.to_year+(data.restored_rows!==undefined?' และกู้คืนข้อมูล '+Number(data.restored_rows).toLocaleString('th-TH')+' รายการ':'');
+  if(data.year!==undefined)return 'เพิ่มปีการเงิน พ.ศ. '+data.year;
+ }
+ if(item.entity==='reimbursement'){
+  if(item.action==='pay'){
+   const parts=['บันทึกการโอนเงินตามคำขอเบิกจ่ายแล้ว'];
+   if(data.amount!==undefined)parts.push('จำนวนเงิน '+money(Number(data.amount)));
+   if(data.source_purpose)parts.push('แหล่งเงิน '+data.source_purpose);
+   if(data.transfer_role)parts.push('ผู้โอน '+archiveRoleLabel(data.transfer_role));
+   return parts.join(' • ');
+  }
+  if(data.from!==undefined||data.to!==undefined)return 'ดำเนินการอนุมัติคำขอเบิกจ่าย'+(data.to!==undefined?' และเปลี่ยนสถานะเป็น '+archiveStatusLabel('reimbursements',data.to):'');
+  const parts=[];
+  if(data.purpose)parts.push('วัตถุประสงค์ '+data.purpose);
+  if(data.amount!==undefined)parts.push('จำนวนเงิน '+money(Number(data.amount)));
+  if(data.source_purpose)parts.push('แหล่งเงิน '+data.source_purpose);
+  if(data.transfer_role)parts.push('ผู้โอน '+archiveRoleLabel(data.transfer_role));
+  if(data.initial_status)parts.push('สถานะ '+archiveStatusLabel('reimbursements',data.initial_status));
+  if(data.proof_count!==undefined)parts.push('แนบหลักฐาน '+Number(data.proof_count).toLocaleString('th-TH')+' ไฟล์');
+  return parts.join(' • ')||'บันทึกข้อมูลคำขอเบิกจ่าย';
+ }
+ if(item.entity==='contribution_payment'){
+  const parts=[];
+  if(data.status)parts.push('ผลการตรวจสอบ '+archiveStatusLabel('contributions',data.status));
+  if(data.amount!==undefined)parts.push('จำนวนเงิน '+money(Number(data.amount)));
+  return parts.join(' • ')||'ปรับปรุงข้อมูลการชำระเงินสมทบ';
+ }
+ if(item.entity==='transaction'){
+  const parts=[];
+  if(data.type)parts.push(archiveTypeLabel(data.type));
+  if(data.description)parts.push(data.description);
+  if(data.category)parts.push('หมวดหมู่ '+data.category);
+  if(data.amount!==undefined)parts.push('จำนวนเงิน '+money(Number(data.amount)));
+  if(data.account_id)parts.push('บัญชี '+archiveAccountName(data.account_id,accounts));
+  return parts.join(' • ')||'บันทึกรายการรับ–จ่ายเงิน';
+ }
+ if(item.entity==='announcement'&&data.title)return 'เผยแพร่ประกาศเรื่อง “'+data.title+'”'+(data.recipient_count!==undefined?' ให้ผู้รับ '+Number(data.recipient_count).toLocaleString('th-TH')+' คน':'');
+ if(item.entity==='branding'){
+  if(data.font)return 'เปลี่ยนแบบอักษรเป็น '+data.font;
+  if(data.object_key&&String(data.object_key).includes('logo'))return 'ปรับปรุงตราสัญลักษณ์'+(data.content_type?' ('+data.content_type+')':'');
+  if(data.scale!==undefined)return 'ปรับขนาดการแสดงผล '+(data.scope==='sidebar'?'แถบเมนูด้านข้าง':'หน้าเข้าสู่ระบบ')+' เป็น '+Number(data.scale).toLocaleString('th-TH')+'%';
+ }
+ const labels={title:'หัวข้อ',purpose:'วัตถุประสงค์',description:'รายละเอียด',amount:'จำนวนเงิน',type:'ประเภทรายการ',category:'หมวดหมู่',status:'สถานะ',from_year:'ปีการเงินเดิม',to_year:'ปีการเงินใหม่',source_purpose:'แหล่งเงิน',transfer_role:'ผู้รับผิดชอบการโอน',requester_role:'ตำแหน่งผู้ขอ',target_username:'บัญชีผู้ใช้',username:'ชื่อผู้ใช้',display_name:'ชื่อที่แสดง',proof_count:'จำนวนไฟล์หลักฐาน',recipient_count:'จำนวนผู้รับ',changed_at:'วันเวลาที่เปลี่ยนรหัสผ่าน',bank_name:'ธนาคาร',account_name:'ชื่อบัญชี',account_number:'เลขที่บัญชี',color:'สีประจำบัญชี'};
+ const hidden=new Set(['id','user_id','request_id','transaction_id','source_account_id','entity_id','password','password_hash','token','secret','object_key','proof_key','image_key','attachment_key','archive_key','checksum','before_id','after_id','notice_version']);
  const parts=[];
  for(const [key,value] of Object.entries(data)){
-  if(hidden.has(key)||value===null||value===undefined||typeof value==='object')continue;
+  if(hidden.has(key)||(key.endsWith('_id')&&key!=='account_id')||value===null||value===undefined||typeof value==='object')continue;
   let display=String(value);
   if(key==='amount'||key==='contribution_amount')display=money(Number(value));
   else if(key==='type')display=archiveTypeLabel(value);
   else if(key==='status')display=archiveStatusLabel('reimbursements',value);
-  else if(key==='transfer_role'||key==='requester_role')display=archiveRoleLabel(value);
-  else if(key==='source_purpose')display=String(value);
-  else if(key==='proof_count'||key==='recipient_count')display=Number(value).toLocaleString('th-TH')+(key==='proof_count'?' ไฟล์':' คน');
-  else if(key==='from_year'||key==='to_year')display='พ.ศ. '+value;
+  else if(key==='transfer_role'||key==='requester_role'||key==='role')display=archiveRoleLabel(value);
+  else if(key==='account_id')display=archiveAccountName(value,accounts);
+  else if(key==='proof_count')display=Number(value).toLocaleString('th-TH')+' ไฟล์';
+  else if(key==='recipient_count')display=Number(value).toLocaleString('th-TH')+' คน';
+  else if(key==='from_year'||key==='to_year'||key==='year')display='พ.ศ. '+value;
   else if(key==='changed_at')display=formatThaiTimestamp(value);
   parts.push((labels[key]||auditDetailLabel(key))+' : '+display);
  }
- return parts.join(' • ')||formatAuditDetails(item)||'ปรับปรุงข้อมูลเรียบร้อยแล้ว';
+ return parts.join(' • ')||'ปรับปรุงข้อมูลเรียบร้อยแล้ว';
 }
 async function renderSettings(){
  const d=await api('/settings'),v=d.settings||{},admin=window.ssUser.role==='super_admin';
@@ -784,7 +848,7 @@ async function renderSettings(){
     reimbursements:{heads:['ผู้ขอเบิก','วัตถุประสงค์','วันที่ขอ','จำนวนเงิน','สถานะคำขอ','หลักฐาน'],cells:x=>[esc(archivePersonName(x.requester_id,users)),esc(x.purpose),esc(x.requested_date),money(x.amount),esc(archiveStatusLabel('reimbursements',x.status)),(x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'">เอกสารคำขอ 1</a>':'')+(x.extra_request_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&attachment_id='+encodeURIComponent(file.id)+'">เอกสารคำขอ '+(index+(x.proof_key?2:1))+'</a>').join('')+(x.payment_proof_key?' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment">หลักฐานโอน 1</a>':'')+(x.extra_payment_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment&attachment_id='+encodeURIComponent(file.id)+'">หลักฐานโอน '+(index+(x.payment_proof_key?2:1))+'</a>').join('')||'—']},
     bank_accounts:{heads:['ธนาคาร','ชื่อบัญชี','เลขที่บัญชี','ชื่อแหล่งเงิน','ผู้รับผิดชอบการโอน','ยอดเงินตั้งต้น'],cells:x=>[esc(x.bank_name),esc(x.account_name),esc(x.account_number),esc(x.purpose),esc(archiveRoleLabel(x.transfer_role)),money(x.opening_balance)]},
     reimbursement_approvals:{heads:['เลขที่คำขอ','ผู้ดำเนินการ','ขั้นตอนอนุมัติ','ผลการดำเนินการ','วันและเวลา'],cells:x=>[esc(x.request_id),esc(archivePersonName(x.actor_id,users)),esc(archiveStageLabel(x.stage)),esc(archiveTypeLabel(x.decision)),esc(x.created_at)]},
-    audit:{heads:['ผู้ดำเนินการ','การดำเนินการ','ข้อมูลที่เกี่ยวข้อง','รายละเอียด','วันและเวลา'],cells:x=>[esc(archivePersonName(x.user_id,users)),esc(archiveActionLabel(x.action)),esc(archiveEntityLabel(x.entity)),esc(archiveAuditDetails(x,users,accounts)),esc(x.created_at)]},
+    audit:{heads:['ผู้ดำเนินการ','ทำอะไร','เกี่ยวกับข้อมูล','รายละเอียดที่เกิดขึ้น','วันและเวลา'],cells:x=>[esc(archivePersonName(x.user_id,users)),esc(archiveActionLabel(x.action)),esc(archiveEntityLabel(x.entity)),esc(archiveAuditDetails(x,users,accounts)),esc(formatThaiTimestamp(x.created_at))]},
     users:{heads:['ชื่อผู้ใช้','ชื่อที่แสดง','รหัสสมาชิก','ตำแหน่ง/สิทธิ์','สถานะบัญชี'],cells:x=>[esc(x.username),esc(x.display_name),esc(x.student_id||'-'),esc(archiveRoleLabel(x.role)),x.active?'ใช้งานอยู่':'ปิดใช้งาน']}
    };;
    const cfg=configs[resource],rows=items.map(x=>'<tr>'+cfg.cells(x).map(v=>'<td>'+v+'</td>').join('')+'</tr>');
