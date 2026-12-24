@@ -31,7 +31,7 @@ INSERT OR IGNORE INTO bank_accounts(id,bank_name,account_name,purpose,opening_ba
  ('ktb-main','ธนาคารกรุงไทย','บัญชีเงินกองกลางของสาขา','เงินกองกลาง',0),
  ('kbank-activity','ธนาคารกสิกรไทย','บัญชีเงินกิจกรรม','เงินกิจกรรม',0);
 INSERT OR IGNORE INTO settings(key,value) VALUES
- ('contribution_amount','0'),('contribution_due_day','1'),('contribution_due_time','23:59'),('late_fee_per_day','5');
+ ('contribution_amount','0'),('contribution_due_day','3'),('contribution_due_time','23:59'),('late_fee_per_day','5');
 
 CREATE TABLE IF NOT EXISTS contribution_periods (
  id TEXT PRIMARY KEY, title TEXT NOT NULL, week_start TEXT NOT NULL, due_at TEXT NOT NULL,
@@ -42,13 +42,13 @@ CREATE TABLE IF NOT EXISTS contribution_payments (
  id TEXT PRIMARY KEY, period_id TEXT NOT NULL REFERENCES contribution_periods(id),
  user_id TEXT NOT NULL REFERENCES users(id), amount INTEGER NOT NULL CHECK(amount>0),
  proof_key TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
- submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT
+ submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT, settled_at TEXT
 );
 CREATE TABLE IF NOT EXISTS reimbursement_requests (
  id TEXT PRIMARY KEY, requester_id TEXT NOT NULL REFERENCES users(id), purpose TEXT NOT NULL,
  amount INTEGER NOT NULL CHECK(amount>0), requested_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_treasurer',
  proof_key TEXT, treasurer_id TEXT, treasurer_at TEXT, vice_president_id TEXT, vice_president_at TEXT,
- president_id TEXT, president_at TEXT, paid_by TEXT, paid_at TEXT, payment_proof_key TEXT,
+ president_id TEXT, president_at TEXT, paid_by TEXT, paid_at TEXT, payment_proof_key TEXT, recipient_name TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS reimbursement_approvals (
@@ -170,3 +170,17 @@ CREATE INDEX IF NOT EXISTS idx_file_attachments_entity
  ON file_attachments(entity_type,entity_id,field,created_at);
 CREATE INDEX IF NOT EXISTS idx_file_attachments_object
  ON file_attachments(object_key);
+
+CREATE TABLE IF NOT EXISTS contribution_reminder_runs (
+ run_key TEXT PRIMARY KEY, reminder_date TEXT NOT NULL, slot TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'running', sent_at TEXT, last_error TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS contribution_reminder_log (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL, period_id TEXT NOT NULL,
+ reminder_date TEXT NOT NULL, slot TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(user_id,period_id,reminder_date,slot)
+);
+CREATE INDEX IF NOT EXISTS idx_contribution_reminder_user_date ON contribution_reminder_log(user_id,reminder_date,slot);
+CREATE INDEX IF NOT EXISTS idx_contribution_reminder_period ON contribution_reminder_log(period_id,reminder_date,slot);
