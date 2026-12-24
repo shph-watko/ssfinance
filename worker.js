@@ -1410,7 +1410,8 @@ function sanitizeLegalHtml(input){
    }else if(key==='href'&&tag==='a'){
     const safe=/^(https?:\/\/|mailto:|tel:|\/(?!\/))/i.test(value.trim())&&!/[\u0000-\u0020]/.test(value);
     if(safe)attrs+=' href="'+escapeLegalAttribute(value.trim())+'"';
-   }else if(key==='target'&&tag==='a'&&value==='_blank')attrs+=' target="_blank"';
+   }else if(key==='class'&&tag==='div'&&value==='notice')attrs+=' class="notice"';
+   else if(key==='target'&&tag==='a'&&value==='_blank')attrs+=' target="_blank"';
    else if(['colspan','rowspan'].includes(key)&&['td','th'].includes(tag)&&/^\d{1,2}$/.test(value))attrs+=' '+key+'="'+value+'"';
    else if(key==='scope'&&tag==='th'&&['row','col','rowgroup','colgroup'].includes(value))attrs+=' scope="'+value+'"';
    else if(key==='title'&&value.length<=300)attrs+=' title="'+escapeLegalAttribute(value)+'"';
