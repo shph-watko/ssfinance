@@ -884,7 +884,7 @@ async function renderGoogleChatSend(){
     node.replaceWith(doc.createTextNode(node.textContent||''));return;
    }
    [...node.attributes].forEach(attr=>{
-    const keep=tag==='A'&&attr.name==='href'&&/^https:\/\//i.test(attr.value) || tag==='FONT'&&attr.name==='color'&&/^#[0-9a-f]{3,8}$/i.test(attr.value);
+    const keep=tag==='A'&&attr.name==='href'&&String(attr.value||'').startsWith('https://') || tag==='FONT'&&attr.name==='color'&&/^#[0-9a-f]{3,8}$/i.test(attr.value);
     if(!keep)node.removeAttribute(attr.name);
    });
   });
@@ -896,7 +896,7 @@ async function renderGoogleChatSend(){
    preview.innerHTML=html.trim()?'<div style="white-space:normal">'+html+'</div>':'<div class="muted">ยังไม่มีข้อความสำหรับพรีวิว</div>';
   }else{
    const title=document.getElementById('gcCardTitle').value.trim(),subtitle=document.getElementById('gcCardSubtitle').value.trim(),section=document.getElementById('gcCardSection').value.trim(),imageUrl=document.getElementById('gcCardImage').value.trim(),body=cleanPreviewHtml(cardEditor.innerHTML),buttonText=document.getElementById('gcCardButtonText').value.trim(),buttonUrl=document.getElementById('gcCardButtonUrl').value.trim();
-   preview.innerHTML='<div style="max-width:520px;margin:auto;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)">'+(imageUrl&&/^https:\/\//i.test(imageUrl)?'<img src="'+esc(imageUrl)+'" alt="" style="width:100%;max-height:180px;object-fit:cover">':'')+'<div style="padding:16px"><h3 style="margin:0 0 4px">'+esc(title||'หัวข้อ Card')+'</h3><div class="muted">'+esc(subtitle)+'</div>'+(section?'<h4>'+esc(section)+'</h4>':'')+'<div>'+body+'</div>'+(buttonText&&buttonUrl?'<div style="margin-top:12px"><span class="badge">'+esc(buttonText)+'</span></div>':'')+'</div></div>';
+   preview.innerHTML='<div style="max-width:520px;margin:auto;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)">'+(imageUrl&&imageUrl.startsWith('https://')?'<img src="'+esc(imageUrl)+'" alt="" style="width:100%;max-height:180px;object-fit:cover">':'')+'<div style="padding:16px"><h3 style="margin:0 0 4px">'+esc(title||'หัวข้อ Card')+'</h3><div class="muted">'+esc(subtitle)+'</div>'+(section?'<h4>'+esc(section)+'</h4>':'')+'<div>'+body+'</div>'+(buttonText&&buttonUrl?'<div style="margin-top:12px"><span class="badge">'+esc(buttonText)+'</span></div>':'')+'</div></div>';
   }
  };
  mode.onchange=()=>{textPanel.classList.toggle('hidden',mode.value!=='text');cardPanel.classList.toggle('hidden',mode.value!=='card');renderPreview()};
