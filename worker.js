@@ -1913,7 +1913,8 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
     env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'ผลการดำเนินการเบิกจ่าย','คำขอเบิกของท่านได้รับการโอนเงินจาก '+account.purpose+' เรียบร้อยแล้ว')
    ]);
    if((batch[1]?.meta?.changes||0)!==1)throw new Error('Payout status update was not applied');
-   emitFinanceCard(env,ctx,'บันทึกการโอนเงินสำเร็จ',r.purpose,[{label:'ผู้โอน',value:u.display_name||u.username},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'แหล่งเงิน',value:account.bank_name+' — '+account.purpose},{label:'ผู้อนุมัติ',value:requiredRoles.map(role=>({treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[role]+': '+(r[fieldMap[role].id]||'ไม่ระบุ')).join(' · ')},{label:'หลักฐานการโอน',value:files.length+' ไฟล์'}],'#188038');
+   const approverSummary=requiredRoles.map(role=>{const label={treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[role];return label+': '+String(r[fieldMap[role].id]||'ไม่ระบุ')}).join(' · ');
+   emitFinanceCard(env,ctx,'บันทึกการโอนเงินสำเร็จ',r.purpose,[{label:'ผู้โอน',value:u.display_name||u.username},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'แหล่งเงิน',value:account.bank_name+' — '+account.purpose},{label:'ผู้อนุมัติ',value:approverSummary},{label:'หลักฐานการโอน',value:files.length+' ไฟล์'}],'#188038');
    return json({ok:true,status:'paid',proof_count:files.length});
   }catch(error){
    for(const fileKey of uploaded)try{await env.FILES.delete(fileKey)}catch(_){}
