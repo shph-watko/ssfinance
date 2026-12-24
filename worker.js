@@ -2442,9 +2442,16 @@ if(url.pathname==='/api/google-chat/send'&&request.method==='POST'){
    payload={text,markupSyntax:'MARKUP_SYNTAX_CHAT',...(attachments.length?{attachment:attachments}:{})};
    description=text.slice(0,180);
   }
-  const result=await postGoogleChatApp(config.serviceAccount,config.spaceName,payload);
-  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','google_chat_message',result.name||null,JSON.stringify({mode,description,attachment_count:files.length,attachment_names:files.map(file=>String(file.name||'').slice(0,160)),google_message_name:result.name||null,status:'sent'})).run();
-  return json({ok:true,mode,message_name:result.name||null,attachment_count:files.length,message:'ส่งข้อความไปยัง Google Chat แล้ว'});
+  let result,deliveryChannel='chat-app';
+  try{result=await postGoogleChatApp(config.serviceAccount,config.spaceName,payload)}
+  catch(error){
+   if(mode==='text'&&!files.length&&config.webhookUrl&&validateGoogleWebhook(config.webhookUrl)){
+    await postGoogleWebhook(config.webhookUrl,{text:payload.text});
+    result={};deliveryChannel='incoming-webhook';
+   }else throw error;
+  }
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','google_chat_message',result.name||null,JSON.stringify({mode,description,delivery_channel:deliveryChannel,attachment_count:files.length,attachment_names:files.map(file=>String(file.name||'').slice(0,160)),google_message_name:result.name||null,status:'sent'})).run();
+  return json({ok:true,mode,channel:deliveryChannel,message_name:result.name||null,attachment_count:files.length,message:deliveryChannel==='incoming-webhook'?'ส่งข้อความผ่าน Incoming Webhook แล้ว':'ส่งข้อความผ่าน Google Chat App แล้ว'});
  }catch(error){
   try{await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send_failed','google_chat_message',JSON.stringify({mode,description,error:String(error?.message||error).slice(0,800),attachment_count:files.length})).run()}catch(_){}
   return json({message:error.message||'ส่งข้อความไปยัง Google Chat ไม่สำเร็จ'},502);
