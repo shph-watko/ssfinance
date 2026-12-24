@@ -281,17 +281,21 @@ async function renderFinance(){
  document.querySelectorAll('[data-transaction-delete]').forEach(button=>button.onclick=async()=>{const ok=await Swal.fire({icon:'warning',title:'ยืนยันการลบรายการเงินจริง',text:'รายการทางการเงินและหลักฐานแนบจะถูกลบถาวร และยอดบัญชีจะคำนวณใหม่',showCancelButton:true,confirmButtonText:'ลบรายการ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(x=>x.isConfirmed);if(!ok)return;try{await api('/transactions',{method:'DELETE',body:JSON.stringify({id:button.dataset.transactionDelete})});notify('ลบรายการเรียบร้อยแล้ว');renderFinance()}catch(err){notify(err.message||'ไม่สามารถลบรายการได้','error')}});
 }
 async function renderContributions(){
- const d=await api('/contributions'),periods=d.periods||[],payments=d.payments||[],settings=d.settings||{};
+ const d=await api('/contributions'),periods=d.periods||[],payments=d.payments||[],settings=d.settings||{},memberBalances=d.member_balances||[];
  const isReviewer=['super_admin','treasurer'].includes(window.ssUser.role),canCreate=['super_admin','treasurer'].includes(window.ssUser.role);
  const statusLabel={pending:'รอตรวจสอบ',approved:'ชำระเรียบร้อย',rejected:'ไม่อนุมัติ'};
- const pRows=periods.map(p=>'<tr><td>'+esc(p.title)+'</td><td>'+esc(p.week_start)+'</td><td>'+esc(p.due_at)+'</td><td>'+money(p.amount)+'</td><td><span class="money-positive">'+money(p.my_paid||0)+'</span></td><td><span class="money-negative">'+money(p.my_due||0)+'</span></td><td><span class="money-negative">'+money(p.late_fee||0)+'</span></td><td><span style="color:#b97717;font-weight:700">'+money(p.my_pending||0)+'</span></td></tr>');
+ const pRows=periods.map(p=>'<tr><td>'+esc(p.title)+'</td><td>'+esc(p.week_start)+'</td><td>'+esc(p.due_at)+'</td><td>'+money(p.amount)+'</td><td><span class="money-positive">'+money(p.my_paid||0)+'</span></td><td><span class="money-negative">'+money(p.my_due||0)+'</span></td><td><span class="money-negative">'+money(p.late_fee||0)+'</span></td><td><span style="color:#b97717;font-weight:700">'+money(p.my_pending||0)+'</span></td><td><span class="money-negative">'+money(p.my_total_due||0)+'</span></td><td>'+(p.settled_at?'<span class="money-positive">ยืนยันครบแล้ว</span>':Number(p.my_total_due||0)>0?'คิดค่าปรับต่อเนื่อง':'—')+'</td></tr>');
  const payRows=payments.map(p=>'<tr><td>'+esc(p.member_name||'ฉัน')+'</td><td>'+esc(p.period_title)+'</td><td><span class="money-positive">'+money(p.amount)+'</span></td><td>'+esc(statusLabel[p.status]||p.status)+'</td><td>'+esc(p.submitted_at||'-')+'</td><td>'+esc(p.reviewed_at||'-')+'</td><td>'+(p.proof_key?'<a href="/api/contributions/proof/'+encodeURIComponent(p.id)+'" target="_blank" rel="noopener">ดูหลักฐาน</a>':'—')+'</td><td>'+(p.status==='pending'&&isReviewer?'<button class="action" data-pay="'+esc(p.id)+'" data-decision="approved">ยืนยันชำระ</button> <button class="action danger" data-pay="'+esc(p.id)+'" data-decision="rejected">ไม่อนุมัติ</button>':'')+(window.ssUser.role==='super_admin'?'<button class="action danger" data-contribution-delete="'+esc(p.id)+'">ลบประวัติ</button>':'—')+'</td></tr>');
- const createForm=canCreate?'<section class="card"><h3>กำหนดรอบเงินสมทบประจำสัปดาห์</h3><p class="muted">ระบบกำหนดรอบตามวันจันทร์ และใช้ยอด/กำหนดชำระจากการตั้งค่าระบบ</p><form id="periodForm"><label>ชื่อรอบ</label><input class="field" name="title" required placeholder="เช่น เงินสมทบสัปดาห์วันที่ 28 ธันวาคม"><label>วันที่เริ่มรอบ (วันจันทร์)</label><input class="field" type="date" name="week_start" required value="'+nextDueAt(settings.contribution_due_day,settings.contribution_due_time).slice(0,10)+'"><label>กำหนดชำระ</label><input class="field" type="datetime-local" name="due_at" required value="'+nextDueAt(settings.contribution_due_day,settings.contribution_due_time)+'"><label>ยอดเงินสมทบ (บาท)</label><input class="field" type="number" name="amount" min="0" step="0.01" required value="'+esc(settings.contribution_amount||'0')+'"><button class="primary">สร้างรอบเงินสมทบ</button></form></section>':'';
- const memberOpenPeriods=periods.filter(p=>Number(p.my_due||0)>0||Number(p.my_pending||0)>0);const payForm=memberOpenPeriods.length?'<section class="card"><h3>ส่งหลักฐานการชำระเงินสมทบ</h3><form id="payForm"><label>สัปดาห์ที่ชำระ</label><select class="field" name="period_id" required>'+memberOpenPeriods.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+' — '+esc(p.week_start)+'</option>').join('')+'</select><label>จำนวนเงินที่โอน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน (บาท)" required><label>แนบสลิปการโอน (JPG, PNG หรือ PDF ไม่เกิน 10 MB)</label><input class="field" type="file" name="proof" accept="image/jpeg,image/png,application/pdf" required><button class="primary">ส่งหลักฐานให้เหรัญญิกตรวจสอบ</button></form></section>':'<section class="card"><p class="muted">ไม่มีสัปดาห์ที่รอชำระหรือรอตรวจสอบในขณะนี้ หากชำระครบและได้รับการยืนยันแล้ว รอบสัปดาห์นั้นจะไม่แสดงในรายการเลือกชำระอีก</p></section>';
- page('เงินสมทบสาขา','ชำระเงินสมทบประจำวันจันทร์ ส่งสลิป และติดตามประวัติของตนเอง',createForm+(!isReviewer?payForm:'')+'<section class="card"><h3>ยอดเงินสมทบรายสัปดาห์</h3>'+table(['สัปดาห์','วันที่เริ่ม','ครบกำหนด','ยอดที่กำหนด','ชำระแล้ว','ค้างชำระ','ค่าปรับ','รอตรวจสอบ'],pRows)+'</section><section class="card"><h3>'+(isReviewer?'รายการส่งเงินสมทบจากสมาชิก':'ประวัติการส่งเงินสมทบของฉัน')+'</h3>'+table(['สมาชิก','สัปดาห์','จำนวนเงิน','สถานะ','วันที่ส่ง','วันที่ตรวจสอบ','หลักฐาน','การดำเนินการ'],payRows)+'</section>');
+ const nextMonday=nextDueAt(1,'23:59').slice(0,10),nextWednesdayDate=(()=>{const date=new Date(nextMonday+'T00:00:00');date.setDate(date.getDate()+2);return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0')})(),nextWednesday=nextWednesdayDate+'T'+String(settings.contribution_due_time||'23:59');
+ const createForm=canCreate?'<section class="card"><h3>กำหนดรอบเงินสมทบประจำสัปดาห์</h3><p class="muted">เริ่มรอบทุกวันจันทร์ กำหนดชำระภายในวันพุธ และเริ่มคิดค่าปรับวันละ 5 บาทในวันพฤหัสบดี</p><form id="periodForm"><label>ชื่อรอบ</label><input class="field" name="title" required placeholder="เช่น เงินสมทบสัปดาห์วันที่ '+nextMonday+'"><label>วันที่เริ่มรอบ (วันจันทร์)</label><input class="field" type="date" name="week_start" required value="'+nextMonday+'" readonly><label>กำหนดชำระ (วันพุธ)</label><input class="field" type="datetime-local" name="due_at" required value="'+nextWednesday+'" readonly><label>ยอดเงินสมทบ (บาท)</label><input class="field" type="number" name="amount" min="0.01" step="0.01" required value="'+esc(settings.contribution_amount||'0')+'"><button class="primary">สร้างรอบเงินสมทบ</button></form></section>':'';
+ const memberOpenPeriods=periods.filter(p=>Number(p.my_total_due||0)>0||Number(p.my_pending||0)>0);const payForm=memberOpenPeriods.length?'<section class="card"><h3>ส่งหลักฐานการชำระเงินสมทบ</h3><form id="payForm"><label>สัปดาห์ที่ชำระ</label><select class="field" name="period_id" required>'+memberOpenPeriods.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+' — '+esc(p.week_start)+'</option>').join('')+'</select><label>จำนวนเงินที่โอน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน (บาท)" required><label>แนบสลิปการโอน (JPG, PNG หรือ PDF ไม่เกิน 10 MB)</label><input class="field" type="file" name="proof" accept="image/jpeg,image/png,application/pdf" required><button class="primary">ส่งหลักฐานให้เหรัญญิกตรวจสอบ</button></form></section>':'<section class="card"><p class="muted">ไม่มีสัปดาห์ที่รอชำระหรือรอตรวจสอบในขณะนี้ หากชำระครบและได้รับการยืนยันแล้ว รอบสัปดาห์นั้นจะไม่แสดงในรายการเลือกชำระอีก</p></section>';
+ const reminderCard=isReviewer?'<section class="card"><h3>ทวงเงินสมทบสมาชิก</h3><p class="muted">ระบบจะแจ้งเตือนอัตโนมัติทุกวันเวลา 09:00 น. และ 19:00 น. พร้อมยอดเงินต้นและค่าปรับสะสม</p><button type="button" class="action danger" id="remindAllMembers" '+(memberBalances.length?'':'disabled')+'>ทวงสมาชิกที่ยังค้างทั้งหมด ('+memberBalances.length+' คน)</button>'+table(['สมาชิก','เงินต้นค้าง','ค่าปรับสะสม','ยอดค้างรวม','รอตรวจสอบ','ดำเนินการ'],memberBalances.map(person=>'<tr><td>'+esc(person.name)+'</td><td><span class="money-negative">'+money(person.principal_due)+'</span></td><td><span class="money-negative">'+money(person.fee_due)+'</span></td><td><b class="money-negative">'+money(person.total_due)+'</b></td><td>'+money(person.pending||0)+'</td><td><button class="action" type="button" data-remind-member="'+esc(person.user_id)+'">ทวงรายบุคคล</button></td></tr>'))+'</section>':'';
+ page('เงินสมทบสาขา','กำหนดชำระทุกวันพุธ เริ่มคิดค่าปรับวันพฤหัสบดี วันละ 5 บาทจนกว่าเหรัญญิกจะยืนยันครบ',createForm+(!isReviewer?payForm:'')+reminderCard+'<section class="card"><h3>ยอดเงินสมทบรายสัปดาห์</h3>'+table(['สัปดาห์','วันที่เริ่ม','ครบกำหนด','ยอดที่กำหนด','ชำระแล้ว','เงินต้นค้าง','ค่าปรับค้าง','รอตรวจสอบ','ยอดรวมที่ต้องจ่าย','สถานะค่าปรับ'],pRows)+'</section><section class="card"><h3>'+(isReviewer?'รายการส่งเงินสมทบจากสมาชิก':'ประวัติการส่งเงินสมทบของฉัน')+'</h3>'+table(['สมาชิก','สัปดาห์','จำนวนเงิน','สถานะ','วันที่ส่ง','วันที่ตรวจสอบ','หลักฐาน','การดำเนินการ'],payRows)+'</section>');
  const pf=document.getElementById('periodForm');if(pf)pf.onsubmit=async e=>{e.preventDefault();try{await api('/contributions',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(pf)))});notify('สร้างรอบเงินสมทบเรียบร้อยแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถสร้างรอบเงินสมทบได้','error')}};
  const sf=document.getElementById('payForm');if(sf)sf.onsubmit=async e=>{e.preventDefault();try{const response=await fetch('/api/contributions/pay',{method:'POST',body:new FormData(sf)});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถส่งหลักฐานได้')}notify('ส่งหลักฐานเรียบร้อยแล้ว รอเหรัญญิกตรวจสอบ');renderContributions()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
- document.querySelectorAll('[data-pay]').forEach(button=>button.onclick=async()=>{try{await api('/contributions/review',{method:'POST',body:JSON.stringify({payment_id:button.dataset.pay,status:button.dataset.decision})});notify('บันทึกผลการตรวจสอบแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถตรวจสอบรายการได้','error')}});
+ document.querySelectorAll('[data-pay]').forEach(button=>button.onclick=async()=>{let note='';if(button.dataset.decision==='rejected'){const result=await Swal.fire({title:'เหตุผลที่ไม่อนุมัติ',input:'textarea',inputPlaceholder:'ระบุเหตุผลให้สมาชิกทราบ',showCancelButton:true,confirmButtonText:'บันทึกผล',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'});if(!result.isConfirmed)return;note=result.value||''}try{await api('/contributions/review',{method:'POST',body:JSON.stringify({payment_id:button.dataset.pay,status:button.dataset.decision,note})});notify('บันทึกผลการตรวจสอบแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถตรวจสอบรายการได้','error')}});
+ const remindAll=document.getElementById('remindAllMembers');if(remindAll)remindAll.onclick=async()=>{const confirm=await Swal.fire({icon:'warning',title:'ยืนยันการทวงเงินสมทบทั้งหมด',text:'ระบบจะแจ้งเตือนสมาชิกที่ยังมียอดค้างชำระทุกคน',showCancelButton:true,confirmButtonText:'ทวงทั้งหมด',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'}).then(x=>x.isConfirmed);if(!confirm)return;remindAll.disabled=true;try{const result=await api('/contributions/remind',{method:'POST',body:JSON.stringify({all:true})});notify('ส่งการทวงเงินแล้ว '+result.sent+' คน')}catch(error){notify(error.message||'ไม่สามารถทวงเงินได้','error')}finally{remindAll.disabled=false}};
+ document.querySelectorAll('[data-remind-member]').forEach(button=>button.onclick=async()=>{const confirm=await Swal.fire({icon:'question',title:'ยืนยันการทวงเงินสมาชิก',text:'ส่งการแจ้งเตือนไปยังสมาชิกที่เลือก',showCancelButton:true,confirmButtonText:'ทวงเงิน',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'}).then(x=>x.isConfirmed);if(!confirm)return;button.disabled=true;try{const result=await api('/contributions/remind',{method:'POST',body:JSON.stringify({user_id:button.dataset.remindMember})});notify('ส่งการทวงเงินแล้ว '+result.sent+' คน')}catch(error){notify(error.message||'ไม่สามารถทวงเงินได้','error')}finally{button.disabled=false}});
  document.querySelectorAll('[data-contribution-delete]').forEach(button=>button.onclick=async()=>{const ok=await Swal.fire({icon:'warning',title:'ยืนยันการลบประวัติเงินสมทบ',text:'รายการชำระ หลักฐาน และรายการเงินสมทบที่บันทึกเข้าบัญชีจะถูกลบถาวร',showCancelButton:true,confirmButtonText:'ลบประวัติ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(x=>x.isConfirmed);if(!ok)return;try{await api('/contributions/payment',{method:'DELETE',body:JSON.stringify({id:button.dataset.contributionDelete})});notify('ลบประวัติเงินสมทบเรียบร้อยแล้ว');renderContributions()}catch(error){notify(error.message||'ไม่สามารถลบประวัติได้','error')}});
 }
 async function renderReimbursements(){
@@ -321,11 +325,11 @@ async function renderReimbursements(){
   if(isSuper)actions+=(actions?'<br>':'')+'<button class="action danger" data-reimbursement-delete="'+esc(x.id)+'">ลบคำขอและหลักฐาน</button>';
   const approvers=[['treasurer',x.treasurer_name,x.treasurer_id],['vice_president',x.vice_president_name,x.vice_president_id],['president',x.president_name,x.president_id]].map(([role,name,id])=>role===x.requester_role?roleNames[role]+': ผู้ขอเบิก (ข้ามขั้นอนุมัติตนเอง)':roleNames[role]+': '+(name||'รออนุมัติ')).join(' · ');
   const source=esc(x.source_bank_name?x.source_bank_name+' — '+x.source_purpose:'ยังไม่ระบุแหล่งเงิน (คำขอเดิม)');
-  return '<tr><td>'+esc(x.requester_name)+'</td><td>'+esc(x.purpose)+'</td><td><span class="money-negative">'+money(x.amount)+'</span></td><td>'+esc(status[x.status]||x.status)+'</td><td>'+source+(x.transfer_role?' <small class="muted">(ผู้โอน: '+(x.transfer_role==='vice_president'?'รองประธาน':'เหรัญญิก')+')</small>':'')+'</td><td>'+approvers+'</td><td>'+proofLinks(x.proof_key,x.request_attachments,'/api/reimbursements/proof/'+encodeURIComponent(x.id)+'?kind=request','เอกสารคำขอ')+' · '+proofLinks(x.payment_proof_key,x.payment_attachments,'/api/reimbursements/proof/'+encodeURIComponent(x.id)+'?kind=payment','หลักฐานจ่าย')+'</td><td>'+actions+'</td></tr>';
+  return '<tr><td>'+esc(x.requester_name)+'</td><td>'+esc(x.recipient_name||'-')+'</td><td>'+esc(x.purpose)+'</td><td><span class="money-negative">'+money(x.amount)+'</span></td><td>'+esc(status[x.status]||x.status)+'</td><td>'+source+(x.transfer_role?' <small class="muted">(ผู้โอน: '+(x.transfer_role==='vice_president'?'รองประธาน':'เหรัญญิก')+')</small>':'')+'</td><td>'+approvers+'</td><td>'+proofLinks(x.proof_key,x.request_attachments,'/api/reimbursements/proof/'+encodeURIComponent(x.id)+'?kind=request','เอกสารคำขอ')+' · '+proofLinks(x.payment_proof_key,x.payment_attachments,'/api/reimbursements/proof/'+encodeURIComponent(x.id)+'?kind=payment','หลักฐานจ่าย')+'</td><td>'+actions+'</td></tr>';
  });
  const sourceOptions=accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.bank_name+' — '+a.purpose+' ('+(a.transfer_role==='vice_president'?'รองประธานเป็นผู้โอน':'เหรัญญิกเป็นผู้โอน')+')')+'</option>').join('');
- const createForm='<section class="card"><h3>ส่งคำขอเบิกจ่าย</h3><form id="requestForm"><label>วัตถุประสงค์</label><input class="field" name="purpose" placeholder="วัตถุประสงค์การเบิก" required><label>จำนวนเงิน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน" required><label>ขอเบิกจากแหล่งเงิน / บัญชี</label><select class="field" name="source_account_id" required><option value="">เลือกแหล่งเงิน</option>'+sourceOptions+'</select><label>วันที่ขอเบิก</label><input class="field" name="requested_date" type="date" value="'+new Date().toISOString().slice(0,10)+'" required><label>แนบเอกสารประกอบทีละไฟล์ รายการจะแสดงด้านล่าง สามารถเพิ่มหรือลบได้ (JPG, PNG หรือ PDF สูงสุด 10 ไฟล์ ไฟล์ละไม่เกิน 10 MB)</label><input class="field" name="proof" type="file" accept="image/jpeg,image/png,application/pdf" required><button class="primary" '+(accounts.length?'':'disabled')+'>ส่งคำขอเบิกจ่าย</button></form></section>';
- page('เบิกจ่าย / ขออนุมัติ','ระบุแหล่งเงินตั้งแต่ต้นทาง แยกผู้รับผิดชอบการโอนออกจากลำดับอนุมัติ',createForm+'<section class="card"><h3>'+(isMember?'คำขอเบิกจ่ายของฉัน':'รายการคำขอเบิกจ่าย')+'</h3>'+table(['ผู้ขอ','วัตถุประสงค์','จำนวนเงิน','สถานะ','แหล่งเงิน/ผู้โอน','ผลการอนุมัติ','เอกสาร','การดำเนินการ'],rowsHtml)+'</section>');
+ const createForm='<section class="card"><h3>ส่งคำขอเบิกจ่าย</h3><form id="requestForm"><label>วัตถุประสงค์</label><input class="field" name="purpose" placeholder="วัตถุประสงค์การเบิก" required><label>ชื่อผู้รับเงิน / โอนให้ใคร</label><input class="field" name="recipient_name" placeholder="ระบุชื่อผู้รับเงิน" required><label>จำนวนเงิน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน" required><label>ขอเบิกจากแหล่งเงิน / บัญชี</label><select class="field" name="source_account_id" required><option value="">เลือกแหล่งเงิน</option>'+sourceOptions+'</select><label>วันที่ขอเบิก</label><input class="field" name="requested_date" type="date" value="'+new Date().toISOString().slice(0,10)+'" required><label>แนบเอกสารประกอบทีละไฟล์ รายการจะแสดงด้านล่าง สามารถเพิ่มหรือลบได้ (JPG, PNG หรือ PDF สูงสุด 10 ไฟล์ ไฟล์ละไม่เกิน 10 MB)</label><input class="field" name="proof" type="file" accept="image/jpeg,image/png,application/pdf" required><button class="primary" '+(accounts.length?'':'disabled')+'>ส่งคำขอเบิกจ่าย</button></form></section>';
+ page('เบิกจ่าย / ขออนุมัติ','ระบุแหล่งเงินตั้งแต่ต้นทาง แยกผู้รับผิดชอบการโอนออกจากลำดับอนุมัติ',createForm+'<section class="card"><h3>'+(isMember?'คำขอเบิกจ่ายของฉัน':'รายการคำขอเบิกจ่าย')+'</h3>'+table(['ผู้ขอ','ผู้รับเงิน','วัตถุประสงค์','จำนวนเงิน','สถานะ','แหล่งเงิน/ผู้โอน','ผลการอนุมัติ','เอกสาร','การดำเนินการ'],rowsHtml)+'</section>');
  const form=document.getElementById('requestForm');if(form){const queue=bindMultiFileQueue(form.querySelector('input[name="proof"]'),{allowedTypes:['image/jpeg','image/png','application/pdf']});form.onsubmit=async e=>{e.preventDefault();if(!queue.count()){notify('กรุณาแนบเอกสารประกอบอย่างน้อย 1 ไฟล์','error');return}const fd=new FormData(form);queue.appendTo(fd,'proof');try{const response=await fetch('/api/reimbursements',{method:'POST',body:fd});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถส่งคำขอได้')}notify('ส่งคำขอเบิกจ่ายพร้อมเอกสาร '+queue.count()+' ไฟล์แล้ว');renderReimbursements()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}}}
  document.querySelectorAll('[data-payment-proof-for]').forEach(input=>bindMultiFileQueue(input,{allowedTypes:['image/jpeg','image/png','application/pdf']}));
  document.querySelectorAll('[data-request]').forEach(button=>button.onclick=async()=>{const id=button.dataset.request,action=button.dataset.action;try{
@@ -334,7 +338,7 @@ async function renderReimbursements(){
    const legacy=document.querySelector('[data-legacy-account-for="'+id+'"]'),proof=document.querySelector('[data-payment-proof-for="'+id+'"]');
    if(legacy)fd.set('account_id',legacy.value);const queue=proof?proof._multiFileQueueApi:null;if(queue)queue.appendTo(fd,'proof');
    const response=await fetch('/api/reimbursements/action',{method:'POST',body:fd});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถบันทึกการจ่ายได้')}
-  }else await api('/reimbursements/action',{method:'POST',body:JSON.stringify({request_id:id,action})});
+  }else{let note='';if(action==='reject'){const result=await Swal.fire({title:'เหตุผลที่ตีกลับคำขอเบิก',input:'textarea',inputPlaceholder:'ระบุเหตุผลให้ผู้ขอเบิกทราบ',showCancelButton:true,confirmButtonText:'บันทึกการตีกลับ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'});if(!result.isConfirmed)return;note=String(result.value||'').trim()}await api('/reimbursements/action',{method:'POST',body:JSON.stringify({request_id:id,action,note})})}
   notify('บันทึกผลการดำเนินการเรียบร้อยแล้ว');renderReimbursements()
  }catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}});
  document.querySelectorAll('[data-reimbursement-delete]').forEach(button=>button.onclick=async()=>{
@@ -841,8 +845,15 @@ async function renderSettings(){
  const d=await api('/settings'),v=d.settings||{},admin=window.ssUser.role==='super_admin';
  const sidebarSize=Number(v.logo_scale||150),loginSize=Number(v.login_logo_scale||100);
  page('ตั้งค่าระบบ','กำหนดโลโก้แยกตามตำแหน่ง และตั้งค่าเงินสมทบ',
- '<section class="card"><h3>โลโก้หน้าเข้าสู่ระบบ</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ที่หน้า Login โดยไม่กระทบโลโก้แถบเมนู</p><div class="logo-preview--login" id="loginLogoPreviewBox" style="--login-logo-scale:'+loginSize+'"><img id="loginLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้หน้าเข้าสู่ระบบ"><div class="logo-placeholder" id="loginLogoPlaceholder">ตัวอย่างโลโก้หน้าเข้าสู่ระบบ</div></div><label for="loginLogoScale">ขนาดโลโก้หน้า Login <strong id="loginLogoScaleValue">'+loginSize+'%</strong></label><input class="field" id="loginLogoScale" type="range" min="60" max="220" step="5" value="'+loginSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveLoginLogoScale">บันทึกขนาดโลโก้หน้า Login</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>โลโก้แถบเมนู</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ในแถบเมนูด้านข้าง โดยไม่กระทบหน้า Login</p><div class="logo-preview--sidebar" id="sidebarLogoPreviewBox" style="--logo-scale:'+sidebarSize+'"><img id="sidebarLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้แถบเมนู"><div class="logo-placeholder" id="sidebarLogoPlaceholder">ตัวอย่างโลโก้แถบเมนู</div></div><label for="sidebarLogoScale">ขนาดโลโก้แถบเมนู <strong id="sidebarLogoScaleValue">'+sidebarSize+'%</strong></label><input class="field" id="sidebarLogoScale" type="range" min="80" max="220" step="5" value="'+sidebarSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveSidebarLogoScale">บันทึกขนาดโลโก้แถบเมนู</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>ไฟล์โลโก้สาขา</h3><p class="muted">อัปโหลดไฟล์เดียวเพื่อใช้ร่วมกันทั้งหน้า Login และแถบเมนู รองรับ PNG, JPG และ WebP ไม่เกิน 5 MB</p>'+(admin?'<form id="logoForm"><label>เลือกไฟล์โลโก้</label><input class="field" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required><button class="primary" type="submit">อัปโหลดและเปลี่ยนโลโก้</button></form>':'<p class="muted">บัญชีนี้สามารถดูโลโก้ได้เท่านั้น</p>')+'</section><section class="card"><h3>ฟอนต์เอกสาร PDF</h3><p class="muted">สถานะ: '+(v.font_object_key?'ติดตั้งฟอนต์แล้ว':'ยังไม่ได้ติดตั้งฟอนต์')+'</p>'+(admin?'<form id="fontForm"><label>เลือกไฟล์ TH Sarabun PSK (.ttf)</label><input class="field" type="file" name="font" accept=".ttf,font/ttf,application/x-font-ttf" required><button class="primary" type="submit">อัปโหลดฟอนต์สำหรับ PDF</button></form>':'<p class="muted">เฉพาะผู้ดูแลสูงสุดสามารถอัปโหลดหรือเปลี่ยนฟอนต์ได้</p>')+'</section><section class="card"><h3>การตั้งค่าเงินสมทบ</h3><form id="settingsForm"><label>อัตราเงินสมทบต่อสัปดาห์ (บาท)</label><input class="field" name="contribution_amount" type="number" min="0" step="0.01" value="'+esc(v.contribution_amount||'0')+'" '+(admin?'':'disabled')+'><label>วันครบกำหนด (กำหนดเริ่มต้น: วันจันทร์)</label><select class="field" name="contribution_due_day" '+(admin?'':'disabled')+'>'+['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์'].map((n,i)=>'<option value="'+i+'" '+(String(v.contribution_due_day??1)===String(i)?'selected':'')+'>'+n+'</option>').join('')+'</select><label>เวลาครบกำหนด</label><input class="field" name="contribution_due_time" type="time" value="'+esc(v.contribution_due_time||'23:59')+'" '+(admin?'':'disabled')+'><label>ค่าปรับต่อวัน (บาท)</label><input class="field" name="late_fee_per_day" type="number" min="0" step="0.01" value="'+esc(v.late_fee_per_day??'5')+'" '+(admin?'':'disabled')+'>'+ (admin?'<button class="primary">บันทึกการตั้งค่า</button>':'<p class="muted">บัญชีนี้สามารถดูการตั้งค่าได้เท่านั้น</p>')+'</form></section>');
+ '<section class="card"><h3>โลโก้หน้าเข้าสู่ระบบ</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ที่หน้า Login โดยไม่กระทบโลโก้แถบเมนู</p><div class="logo-preview--login" id="loginLogoPreviewBox" style="--login-logo-scale:'+loginSize+'"><img id="loginLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้หน้าเข้าสู่ระบบ"><div class="logo-placeholder" id="loginLogoPlaceholder">ตัวอย่างโลโก้หน้าเข้าสู่ระบบ</div></div><label for="loginLogoScale">ขนาดโลโก้หน้า Login <strong id="loginLogoScaleValue">'+loginSize+'%</strong></label><input class="field" id="loginLogoScale" type="range" min="60" max="220" step="5" value="'+loginSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveLoginLogoScale">บันทึกขนาดโลโก้หน้า Login</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>โลโก้แถบเมนู</h3><p class="muted">ปรับขนาดเฉพาะโลโก้ในแถบเมนูด้านข้าง โดยไม่กระทบหน้า Login</p><div class="logo-preview--sidebar" id="sidebarLogoPreviewBox" style="--logo-scale:'+sidebarSize+'"><img id="sidebarLogoPreview" src="/api/branding/logo?v='+Date.now()+'" alt="ตัวอย่างโลโก้แถบเมนู"><div class="logo-placeholder" id="sidebarLogoPlaceholder">ตัวอย่างโลโก้แถบเมนู</div></div><label for="sidebarLogoScale">ขนาดโลโก้แถบเมนู <strong id="sidebarLogoScaleValue">'+sidebarSize+'%</strong></label><input class="field" id="sidebarLogoScale" type="range" min="80" max="220" step="5" value="'+sidebarSize+'" '+(admin?'':'disabled')+' style="padding:0;accent-color:var(--wine)">'+(admin?'<button class="primary" type="button" id="saveSidebarLogoScale">บันทึกขนาดโลโก้แถบเมนู</button>':'<p class="muted">บัญชีนี้สามารถดูได้เท่านั้น</p>')+'</section><section class="card"><h3>ไฟล์โลโก้สาขา</h3><p class="muted">อัปโหลดไฟล์เดียวเพื่อใช้ร่วมกันทั้งหน้า Login และแถบเมนู รองรับ PNG, JPG และ WebP ไม่เกิน 5 MB</p>'+(admin?'<form id="logoForm"><label>เลือกไฟล์โลโก้</label><input class="field" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required><button class="primary" type="submit">อัปโหลดและเปลี่ยนโลโก้</button></form>':'<p class="muted">บัญชีนี้สามารถดูโลโก้ได้เท่านั้น</p>')+'</section><section class="card"><h3>ฟอนต์เอกสาร PDF</h3><p class="muted">สถานะ: '+(v.font_object_key?'ติดตั้งฟอนต์แล้ว':'ยังไม่ได้ติดตั้งฟอนต์')+'</p>'+(admin?'<form id="fontForm"><label>เลือกไฟล์ TH Sarabun PSK (.ttf)</label><input class="field" type="file" name="font" accept=".ttf,font/ttf,application/x-font-ttf" required><button class="primary" type="submit">อัปโหลดฟอนต์สำหรับ PDF</button></form>':'<p class="muted">เฉพาะผู้ดูแลสูงสุดสามารถอัปโหลดหรือเปลี่ยนฟอนต์ได้</p>')+'</section><section class="card"><h3>การตั้งค่าเงินสมทบ</h3><form id="settingsForm"><label>อัตราเงินสมทบต่อสัปดาห์ (บาท)</label><input class="field" name="contribution_amount" type="number" min="0" step="0.01" value="'+esc(v.contribution_amount||'0')+'" '+(admin?'':'disabled')+'><label>วันครบกำหนดชำระ</label><input class="field" value="ทุกวันพุธ" disabled><input type="hidden" name="contribution_due_day" value="3"><label>เวลาครบกำหนด</label><input class="field" name="contribution_due_time" type="time" value="'+esc(v.contribution_due_time||'23:59')+'" '+(admin?'':'disabled')+'><label>ค่าปรับต่อวัน (บาท)</label><input class="field" name="late_fee_per_day" type="number" min="5" max="5" step="0.01" value="5" readonly>'+ (admin?'<button class="primary">บันทึกการตั้งค่า</button>':'<p class="muted">บัญชีนี้สามารถดูการตั้งค่าได้เท่านั้น</p>')+'</form></section>');
 
+ if(admin){
+  document.getElementById('pageContent').insertAdjacentHTML('beforeend','<section class="card" id="googleChatSettings"><h3>การแจ้งเตือน Google Chat</h3><p class="muted">ข้อความแจ้งเตือนและสรุปเงินสมทบจะส่งผ่าน Incoming Webhook ส่วนการ์ดธุรกรรม Cards V2 จะส่งผ่าน Google Chat App</p><div id="googleChatStatus" class="muted">กำลังตรวจสอบการตั้งค่า...</div><form id="googleChatForm"><label>Incoming Webhook URL (เก็บเป็นความลับ)</label><input class="field" type="password" name="webhook_url" autocomplete="off" placeholder="วาง Webhook URL เพื่อเพิ่มหรือเปลี่ยน"><label><input type="checkbox" name="clear_webhook" value="true"> ลบ Webhook ที่บันทึกไว้</label><hr><label>Google Chat Space (รูปแบบ spaces/รหัสห้อง)</label><input class="field" name="space_name" placeholder="spaces/AAAA..."><label>Google Cloud Service Account JSON (ใช้สำหรับ Cards V2)</label><textarea class="field" name="service_account_json" rows="5" autocomplete="off" placeholder="วางเนื้อหา Service Account JSON เพื่อเพิ่มหรือเปลี่ยน"></textarea><label><input type="checkbox" name="clear_card_app" value="true"> ลบการเชื่อมต่อ Cards V2</label><label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" name="enabled" value="true"> เปิดใช้งานการแจ้งเตือน Google Chat</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="primary" type="submit">บันทึกการเชื่อมต่อ</button><button class="action" type="button" id="testGoogleChat">ทดสอบการเชื่อมต่อ</button></div></form><small class="muted">Webhook URL และ Service Account JSON จะถูกเข้ารหัสก่อนจัดเก็บ และจะไม่แสดงกลับบนหน้าจอ</small></section>');
+  const gcForm=document.getElementById('googleChatForm'),gcStatus=document.getElementById('googleChatStatus');
+  try{const config=await api('/google-chat/config');gcForm.elements.enabled.checked=!!config.enabled;gcForm.elements.space_name.value=config.space_name||'';gcStatus.textContent='สถานะ: '+(config.enabled?'เปิดใช้งาน':'ปิดใช้งาน')+' · Webhook: '+(config.webhook_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')+' · Cards V2: '+(config.card_app_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')}catch(error){gcStatus.textContent=error.message}
+  gcForm.onsubmit=async event=>{event.preventDefault();const data=new FormData(gcForm),payload={enabled:gcForm.elements.enabled.checked,webhook_url:String(data.get('webhook_url')||''),service_account_json:String(data.get('service_account_json')||''),space_name:String(data.get('space_name')||''),clear_webhook:gcForm.elements.clear_webhook.checked,clear_card_app:gcForm.elements.clear_card_app.checked};try{const result=await api('/google-chat/config',{method:'POST',body:JSON.stringify(payload)});gcForm.elements.webhook_url.value='';gcForm.elements.service_account_json.value='';gcForm.elements.clear_webhook.checked=false;gcForm.elements.clear_card_app.checked=false;gcStatus.textContent='บันทึกแล้ว · Webhook: '+(result.webhook_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า')+' · Cards V2: '+(result.card_app_configured?'ตั้งค่าแล้ว':'ยังไม่ตั้งค่า');notify('บันทึกการเชื่อมต่อ Google Chat แล้ว')}catch(error){notify(error.message||'บันทึกการเชื่อมต่อไม่สำเร็จ','error')}};
+  document.getElementById('testGoogleChat').onclick=async event=>{const button=event.currentTarget;button.disabled=true;try{const result=await api('/google-chat/test',{method:'POST',body:JSON.stringify({})});notify('ส่งข้อความทดสอบแล้ว: '+result.sent.join(' และ '))}catch(error){notify(error.message||'ทดสอบการเชื่อมต่อไม่สำเร็จ','error')}finally{button.disabled=false}};
+ }
  const yearState=await api('/financial-years/state');
  const yearOptions=(yearState.years||[]).map(y=>{const current=Number(y.year)===Number(yearState.current_year),missingHistoricalArchive=Number(y.year)<Number(yearState.current_year)&&!y.has_archive,disabled=current||missingHistoricalArchive,label=current?'ปีที่ใช้งานอยู่':y.has_archive?'มีคลังข้อมูลย้อนหลัง':missingHistoricalArchive?'ไม่มีคลังย้อนหลัง — เผยแพร่ไม่ได้':'ปีใหม่ — เริ่มต้นข้อมูลใหม่';return '<option value="'+y.year+'" '+(disabled?'disabled':'')+'>'+y.year+' พ.ศ. — '+esc(label)+'</option>'}).join('');
  const canPublishYear=(yearState.years||[]).some(y=>Number(y.year)!==Number(yearState.current_year)&&(Number(y.year)>Number(yearState.current_year)||!!y.has_archive));
@@ -1090,24 +1101,251 @@ async function runYearSwitch(env,jobId,actorId,targetYear){
  }
 }
 
+
+function b64BytesToArray(value){
+ const binary=atob(String(value||'')),out=new Uint8Array(binary.length);
+ for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i);
+ return out;
+}
+function bytesToB64(value){
+ let binary='';for(const byte of value)binary+=String.fromCharCode(byte);
+ return btoa(binary);
+}
+function b64Url(value){
+ return bytesToB64(new TextEncoder().encode(value)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+}
+function chatHtml(value){
+ return String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function chatAmount(cents){
+ return (Number(cents||0)/100).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})+' บาท';
+}
+function isoBangkokDay(date=new Date()){
+ return new Date(date.getTime()+7*60*60*1000).toISOString().slice(0,10);
+}
+function isoDayDiff(start,end){
+ if(!start||!end)return 0;
+ const a=Date.parse(String(start).slice(0,10)+'T00:00:00Z'),b=Date.parse(String(end).slice(0,10)+'T00:00:00Z');
+ return Number.isFinite(a)&&Number.isFinite(b)?Math.max(0,Math.floor((b-a)/86400000)):0;
+}
+function isoAddDays(value,days){
+ const date=new Date(String(value).slice(0,10)+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+days);
+ return date.toISOString().slice(0,10);
+}
+function contributionDebt(period,payments,asOf=isoBangkokDay()){
+ const list=(payments||[]).filter(payment=>payment.period_id===period.id);
+ const approvedRows=list.filter(payment=>payment.status==='approved');
+ const approved=approvedRows.reduce((sum,payment)=>sum+Number(payment.amount||0),0);
+ const pendingTotal=list.filter(payment=>payment.status==='pending').reduce((sum,payment)=>sum+Number(payment.amount||0),0);
+ const settledRows=approvedRows.filter(payment=>payment.settled_at).sort((a,b)=>String(a.settled_at).localeCompare(String(b.settled_at)));
+ const settledAt=settledRows.length?settledRows[settledRows.length-1].settled_at:null;
+ const cutoff=settledAt?String(settledAt).slice(0,10):asOf;
+ const lateDays=isoDayDiff(String(period.due_at||'').slice(0,10),cutoff);
+ const accruedFee=lateDays*Number(period.late_fee_per_day||0);
+ const principal=Math.max(0,Number(period.amount||0));
+ const principalPaid=Math.min(principal,approved);
+ const principalDue=Math.max(0,principal-principalPaid);
+ const feePaid=Math.max(0,approved-principal);
+ const feeDue=Math.max(0,accruedFee-feePaid);
+ const totalDue=principalDue+feeDue;
+ return {approved,pending:pendingTotal,principalDue,accruedFee,feePaid,feeDue,totalDue,lateDays,settledAt,settled:!!settledAt};
+}
+async function ensureContributionSettledAt(env,period,userId,payments,asOf=isoBangkokDay()){
+ const debt=contributionDebt(period,payments,asOf);
+ if(!debt.settledAt&&debt.totalDue===0){
+  const latest=(payments||[]).filter(x=>x.period_id===period.id&&x.user_id===userId&&x.status==='approved').sort((a,b)=>String(b.reviewed_at||b.submitted_at).localeCompare(String(a.reviewed_at||a.submitted_at)))[0];
+  if(latest){
+   await env.DB.prepare("UPDATE contribution_payments SET settled_at=COALESCE(settled_at,datetime('now','+7 hours')) WHERE id=?").bind(latest.id).run();
+   return {...debt,settledAt:asOf,settled:true};
+  }
+ }
+ return debt;
+}
+async function googleChatCryptoKey(env){
+ if(!env.GOOGLE_CHAT_ENCRYPTION_KEY)throw new Error('ยังไม่ได้ตั้งค่ากุญแจเข้ารหัส Google Chat');
+ return crypto.subtle.importKey('raw',b64BytesToArray(env.GOOGLE_CHAT_ENCRYPTION_KEY),{name:'AES-GCM'},false,['encrypt','decrypt']);
+}
+async function encryptGoogleChatValue(env,value){
+ const key=await googleChatCryptoKey(env),iv=crypto.getRandomValues(new Uint8Array(12)),plain=new TextEncoder().encode(String(value));
+ const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);
+ return 'v1.'+bytesToB64(iv)+'.'+bytesToB64(new Uint8Array(cipher));
+}
+async function decryptGoogleChatValue(env,value){
+ if(!value)return '';
+ const parts=String(value).split('.');
+ if(parts.length!==3||parts[0]!=='v1')throw new Error('ข้อมูลการเชื่อมต่อ Google Chat ไม่ถูกต้อง');
+ const key=await googleChatCryptoKey(env),plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64BytesToArray(parts[1])},key,b64BytesToArray(parts[2]));
+ return new TextDecoder().decode(plain);
+}
+async function getGoogleChatConfig(env){
+ const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('google_chat_enabled','google_chat_webhook_enc','google_chat_service_account_enc','google_chat_space_name')").all();
+ const values=Object.fromEntries((rows.results||[]).map(row=>[row.key,row.value]));
+ const [webhookUrl,serviceAccountJson]=await Promise.all([
+  values.google_chat_webhook_enc?decryptGoogleChatValue(env,values.google_chat_webhook_enc):'',
+  values.google_chat_service_account_enc?decryptGoogleChatValue(env,values.google_chat_service_account_enc):''
+ ]);
+ let serviceAccount=null;
+ if(serviceAccountJson)try{serviceAccount=JSON.parse(serviceAccountJson)}catch(_){}
+ return {enabled:values.google_chat_enabled==='1',webhookUrl,serviceAccount,spaceName:String(values.google_chat_space_name||'')};
+}
+function validateGoogleWebhook(value){
+ let url;try{url=new URL(String(value||''))}catch(_){return false}
+ return url.protocol==='https:'&&url.hostname==='chat.googleapis.com'&&/^\/v1\/spaces\/[A-Za-z0-9_-]+\/messages$/.test(url.pathname)&&!!url.searchParams.get('key')&&!!url.searchParams.get('token')&&!url.username&&!url.password;
+}
+async function postGoogleWebhook(url,payload){
+ const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json; charset=UTF-8'},body:JSON.stringify(payload)});
+ const body=await response.text();
+ if(!response.ok)throw new Error('Google Chat Webhook ตอบกลับ HTTP '+response.status);
+ return body;
+}
+async function googleChatAccessToken(serviceAccount){
+ if(!serviceAccount?.client_email||!serviceAccount?.private_key)throw new Error('ข้อมูล Service Account ไม่ครบ');
+ const tokenUri=String(serviceAccount.token_uri||'https://oauth2.googleapis.com/token');
+ if(tokenUri!=='https://oauth2.googleapis.com/token')throw new Error('Token endpoint ของ Service Account ไม่ถูกต้อง');
+ const pem=String(serviceAccount.private_key).replace(/-----BEGIN PRIVATE KEY-----/g,'').replace(/-----END PRIVATE KEY-----/g,'').replace(/\s/g,'');
+ const header=b64Url(JSON.stringify({alg:'RS256',typ:'JWT'})),now=Math.floor(Date.now()/1000);
+ const claims=b64Url(JSON.stringify({iss:serviceAccount.client_email,scope:'https://www.googleapis.com/auth/chat.bot',aud:tokenUri,iat:now,exp:now+3600}));
+ const unsigned=header+'.'+claims;
+ const key=await crypto.subtle.importKey('pkcs8',b64BytesToArray(pem),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+ const signature=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,new TextEncoder().encode(unsigned));
+ const assertion=unsigned+'.'+bytesToB64(new Uint8Array(signature)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+ const response=await fetch(tokenUri,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok||!result.access_token)throw new Error('Google OAuth ไม่อนุญาตให้เชื่อมต่อ Chat App');
+ return result.access_token;
+}
+async function postGoogleChatApp(serviceAccount,spaceName,message){
+ if(!/^spaces\/[A-Za-z0-9_-]+$/.test(String(spaceName||'')))throw new Error('ชื่อห้อง Google Chat ต้องอยู่ในรูปแบบ spaces/รหัสห้อง');
+ const token=await googleChatAccessToken(serviceAccount);
+ const response=await fetch('https://chat.googleapis.com/v1/'+spaceName+'/messages',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json; charset=UTF-8'},body:JSON.stringify(message)});
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error('Google Chat App ตอบกลับ HTTP '+response.status+' '+String(result.error?.message||''));
+ return result;
+}
+function googleChatCard(title,subtitle,fields,color){
+ const widgets=(fields||[]).map(field=>({decoratedText:{topLabel:chatHtml(field.label),text:chatHtml(field.value),wrapText:true}}));
+ if(color)widgets.unshift({textParagraph:{text:'<font color="'+color+'"><b>'+chatHtml(color==='#d93025'?'รายการที่ต้องตรวจสอบ':color==='#188038'?'ดำเนินการสำเร็จ':'แจ้งเตือนระบบ')+'</b></font>'}});
+ return {cardsV2:[{cardId:'ssfinance-event',card:{header:{title:chatHtml(title),subtitle:chatHtml(subtitle||'ระบบการเงินสาขาสังคม')},sections:[{widgets}]}}]};
+}
+function googleChatText(title,lines){
+ return '*'+title+'*\n'+(lines||[]).map(line=>'• '+String(line)).join('\n')+'\n\n_SSFInance | ระบบการเงินสาขาสังคม_';
+}
+async function sendGoogleChat(env,{mode='text',title='แจ้งเตือนระบบ',subtitle='',fields=[],text='',color=null}={}){
+ const config=await getGoogleChatConfig(env);
+ if(!config.enabled)return {sent:false,reason:'disabled'};
+ const cardMode=mode==='card';
+ if(cardMode&&config.serviceAccount&&config.spaceName){
+  try{return {sent:true,channel:'cardsV2',response:await postGoogleChatApp(config.serviceAccount,config.spaceName,googleChatCard(title,subtitle,fields,color))}}
+  catch(error){if(!config.webhookUrl)throw error;console.error('Google Chat card delivery failed; using webhook text fallback',{message:error.message})}
+ }
+ if(config.webhookUrl){
+  await postGoogleWebhook(config.webhookUrl,{text:text||googleChatText(title,fields.map(f=>f.label+': '+f.value))});
+  return {sent:true,channel:'webhook-text'};
+ }
+ if(config.serviceAccount&&config.spaceName){
+  await postGoogleChatApp(config.serviceAccount,config.spaceName,{text:text||googleChatText(title,fields.map(f=>f.label+': '+f.value))});
+  return {sent:true,channel:'chat-app-text'};
+ }
+ return {sent:false,reason:'not_configured'};
+}
+function notifyGoogleChat(env,ctx,message){
+ const task=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
+ if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
+}
+function contributionReminderMessage(reminderDate,slot,people){
+ const total=people.reduce((sum,person)=>sum+person.total_due,0);
+ const lines=people.length?people.map((person,index)=>(index+1)+'. '+person.name+' — เงินต้นค้าง '+chatAmount(person.principal_due)+' ค่าปรับค้าง '+chatAmount(person.fee_due)+' รวม '+chatAmount(person.total_due)+(person.pending?' (มีสลิปรอตรวจสอบ '+chatAmount(person.pending)+')':'')) : ['ไม่มีสมาชิกค้างชำระในขณะนี้'];
+ return '*SSFinance | แจ้งเตือนเงินสมทบ*\nประจำวันที่ '+reminderDate+' เวลา '+slot+' น.\n'+lines.map(line=>'• '+line).join('\n')+'\n\n*ยอดค้างรวม '+chatAmount(total)+'*\n_ระบบติดตามเงินสมทบสาขาสังคม_';
+}
+async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=null){
+ const [usersResult,periodsResult,paymentsResult]=await Promise.all([
+  env.DB.prepare("SELECT id,display_name,username,role FROM users WHERE active=1 AND role<>'super_admin' "+(targetUserId?'AND id=? ':'')+"ORDER BY display_name").bind(...(targetUserId?[targetUserId]:[])).all(),
+  env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start').all(),
+  env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments ORDER BY reviewed_at,submitted_at').all()
+ ]);
+ const users=usersResult.results||[],periods=periodsResult.results||[],payments=paymentsResult.results||[],people=[];
+ for(const user of users){
+  const entries=[];
+  for(const period of periods){
+   const list=payments.filter(payment=>payment.user_id===user.id&&payment.period_id===period.id);
+   const debt=await ensureContributionSettledAt(env,period,user.id,list,asOf);
+   if(debt.totalDue>0){
+    entries.push({period_id:period.id,title:period.title,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
+   }
+  }
+  if(entries.length){
+   people.push({user_id:user.id,name:user.display_name||user.username||'สมาชิก',username:user.username,role:user.role,principal_due:entries.reduce((sum,x)=>sum+x.principal_due,0),fee_due:entries.reduce((sum,x)=>sum+x.fee_due,0),total_due:entries.reduce((sum,x)=>sum+x.total_due,0),pending:entries.reduce((sum,x)=>sum+x.pending,0),periods:entries});
+  }
+ }
+ return {people,periods:periods.length};
+}
+async function sendContributionReminders(env,slot){
+ const chatConfig=await getGoogleChatConfig(env);
+ if(!chatConfig.enabled||(!chatConfig.webhookUrl&&!(chatConfig.serviceAccount&&chatConfig.spaceName)))return {skipped:true,reason:'google_chat_not_configured'};
+ const date=isoBangkokDay(),runKey=date+':'+slot;
+ await env.DB.prepare("INSERT OR IGNORE INTO contribution_reminder_runs(run_key,reminder_date,slot,status) VALUES(?,?,?,'running')").bind(runKey,date,slot).run();
+ const run=await env.DB.prepare('SELECT status FROM contribution_reminder_runs WHERE run_key=?').bind(runKey).first();
+ if(run?.status==='completed')return {skipped:true,reason:'already_sent'};
+ try{
+  const result=await collectContributionDebts(env,date),people=result.people||[];
+  for(const person of people){
+   for(const period of person.periods){
+    const inserted=await env.DB.prepare('INSERT OR IGNORE INTO contribution_reminder_log(id,user_id,period_id,reminder_date,slot) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),person.user_id,period.period_id,date,slot).run();
+    if((inserted.meta?.changes||0)===1){
+     const body='เงินสมทบที่ต้องชำระยังคงค้างอยู่: เงินต้น '+chatAmount(period.principal_due)+' ค่าปรับสะสม '+chatAmount(period.fee_due)+' รวม '+chatAmount(period.total_due)+' (รอบ '+period.title+'). ระบบคิดค่าปรับเพิ่มวันละ 5 บาทจนกว่าเหรัญญิกจะยืนยันว่าได้รับครบ';
+     await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
+    }
+   }
+  }
+  const message=contributionReminderMessage(date,slot,people);
+  const delivery=await sendGoogleChat(env,{mode:'text',title:'แจ้งเตือนเงินสมทบ',text:message});
+  await env.DB.prepare("UPDATE contribution_reminder_runs SET status='completed',sent_at=datetime('now','+7 hours'),last_error=? WHERE run_key=?").bind(delivery.sent?'':(delivery.reason||'Google Chat ยังไม่ได้ตั้งค่า'),runKey).run();
+  return {people:people.length,delivery};
+ }catch(error){
+  await env.DB.prepare("UPDATE contribution_reminder_runs SET status='failed',last_error=? WHERE run_key=?").bind(String(error?.message||error).slice(0,500),runKey).run();
+  throw error;
+ }
+}
+async function sendManualContributionReminder(env,userId=null,actorId=''){
+ const result=await collectContributionDebts(env,isoBangkokDay(),userId),people=result.people||[];
+ if(!people.length)return {sent:0,message:'ไม่พบสมาชิกที่มียอดค้างชำระ'};
+ for(const person of people){
+  const lines=person.periods.map(x=>x.title+': เงินต้น '+chatAmount(x.principal_due)+' ค่าปรับ '+chatAmount(x.fee_due)+' รวม '+chatAmount(x.total_due));
+  const body='แจ้งเตือนให้ชำระเงินสมทบที่ค้างอยู่\n'+lines.join('\n')+'\nยอดค้างรวม '+chatAmount(person.total_due)+' และค่าปรับจะเพิ่มวันละ 5 บาทจนกว่าจะยืนยันชำระครบ';
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
+  if(actorId)await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),actorId,'remind','contribution_member',person.user_id,JSON.stringify({total_due:person.total_due,period_count:person.periods.length,channel:'manual'})).run();
+ }
+ const lines=people.map((person,index)=>(index+1)+'. '+person.name+' — รวม '+chatAmount(person.total_due));
+ const text='*SSFinance | แจ้งเตือนเงินสมทบด้วยตนเอง*\n'+lines.map(x=>'• '+x).join('\n')+'\n\n*ยอดค้างรวม '+chatAmount(people.reduce((sum,p)=>sum+p.total_due,0))+'*';
+ const delivery=await sendGoogleChat(env,{mode:'text',title:'ทวงเงินสมทบด้วยตนเอง',text});
+ return {sent:people.length,delivery};
+}
+async function emitFinanceCard(env,ctx,title,subtitle,fields,color){
+ notifyGoogleChat(env,ctx,{mode:'card',title,subtitle,fields,color});
+}
 export default {async scheduled(controller,env,ctx){
  try{
   if(await yearSetting(env,'year_switch_lock',''))return;
-  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all();
+  const cron=String(controller?.cron||'');
+  if(cron==='0 2 * * *'){await sendContributionReminders(env,'09:00')}
+  if(cron==='0 12 * * *'){await sendContributionReminders(env,'19:00');return}
+  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_time','late_fee_per_day')").all();
   const settings=Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]));
-  const amount=Math.round(Number(settings.contribution_amount||0)*100),dueDay=Number(settings.contribution_due_day??1);
+  const amount=Math.round(Number(settings.contribution_amount||0)*100);
   if(!Number.isSafeInteger(amount)||amount<=0)return;
   const local=new Date(Date.now()+7*60*60*1000),activeYear=Number(await yearSetting(env,'current_financial_year',String(local.getUTCFullYear()+543)));
   if(activeYear!==local.getUTCFullYear()+543)return;
-  if(local.getUTCDay()!==dueDay)return;
+  if(local.getUTCDay()!==1)return;
   const date=[local.getUTCFullYear(),String(local.getUTCMonth()+1).padStart(2,'0'),String(local.getUTCDate()).padStart(2,'0')].join('-');
   const exists=await env.DB.prepare('SELECT id FROM contribution_periods WHERE week_start=?').bind(date).first();
   if(exists)return;
-  const id=crypto.randomUUID(),due=date+'T'+String(settings.contribution_due_time||'23:59'),fee=Math.round(Number(settings.late_fee_per_day??5)*100),title='เงินสมทบสัปดาห์วันที่ '+date;
-  await env.DB.prepare('INSERT OR IGNORE INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,title,date,due,amount,fee,'admin-001').run();
+  const id=crypto.randomUUID(),due=isoAddDays(date,2)+'T'+String(settings.contribution_due_time||'23:59'),fee=Math.round(Number(settings.late_fee_per_day??5)*100),title='เงินสมทบสัปดาห์วันที่ '+date;
+  const created=await env.DB.prepare('INSERT OR IGNORE INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,title,date,due,amount,fee,'admin-001').run();
+  if((created.meta?.changes||0)!==1)return;
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),'admin-001','auto_create','contribution_period',id,JSON.stringify({week_start:date,amount,due_at:due})).run();
-  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระ '+due).run();
- }catch(error){console.error('SSFinance weekly contribution schedule failed',error)}
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระภายในวันพุธ '+due).run();
+  notifyGoogleChat(env,ctx,{mode:'card',title:'สร้างรอบเงินสมทบประจำสัปดาห์',subtitle:title,fields:[{label:'ยอดเงินสมทบ',value:chatAmount(amount)},{label:'วันเริ่มรอบ',value:date},{label:'กำหนดชำระ',value:due},{label:'วันเริ่มค่าปรับ',value:isoAddDays(due.slice(0,10),1)}],color:'#188038'});
+ }catch(error){console.error('SSFinance scheduled task failed',{cron:controller?.cron,message:error?.message})}
 },async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}if(url.pathname==='/setup'&&request.method==='GET')return new Response("<!doctype html><html lang='th'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>ตั้งค่าผู้ดูแลระบบ</title><style>body{font-family:Arial,sans-serif;background:#fcf6f8;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:white;padding:30px;border-radius:20px;max-width:420px;width:90%;box-shadow:0 10px 40px #5002}input,button{width:100%;padding:13px;margin:9px 0;border:1px solid #ddd;border-radius:10px;box-sizing:border-box}button{background:#760d35;color:white;border:0}</style><form class='box' id='f'><h2>ตั้งค่าผู้ดูแลระบบครั้งแรก</h2><p>กำหนดรหัสผ่านสำหรับบัญชีผู้ดูแลระบบสูงสุด</p><input id='token' placeholder='รหัสตั้งค่าเริ่มต้น' required><input id='password' type='password' minlength='10' placeholder='กำหนดรหัสผ่านอย่างน้อย 10 ตัวอักษร' required><button>บันทึกและเปิดใช้งาน</button><p id='message'></p></form><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const d=await r.json();document.getElementById('message').textContent=d.message||'เกิดข้อผิดพลาด';if(r.ok)setTimeout(()=>location.href='/',1200)}</script></html>",{headers:{'content-type':'text/html; charset=utf-8'}});if(url.pathname.startsWith('/api/')){if(url.pathname==='/api/bootstrap'&&request.method==='POST'){const count=await env.DB.prepare('SELECT COUNT(*) n FROM users').first();if(count.n>0)return json({message:'ระบบได้รับการตั้งค่าแล้ว'},409);const v=await request.json();if(!env.BOOTSTRAP_TOKEN||v.token!==env.BOOTSTRAP_TOKEN||!v.password||String(v.password).length<10)return json({message:'ไม่สามารถดำเนินการตั้งค่าได้'},403);const salt=crypto.randomUUID().replaceAll('-','');const hash=await passwordHash(String(v.password),salt);await env.DB.prepare('INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)').bind('admin-001','ADMIN0064982','ผู้ดูแลระบบสูงสุด',salt+'$'+hash,'super_admin').run();return json({ok:true,message:'ตั้งค่าผู้ดูแลระบบเรียบร้อยแล้ว'})}if(request.method==='OPTIONS')return new Response(null,{status:204});if(url.pathname==='/api/branding/config'&&request.method==='GET'){
  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('logo_scale','login_logo_scale')").all();
  const config=Object.fromEntries((rows.results||[]).map(row=>[row.key,Number(row.value)]));
@@ -1311,6 +1549,7 @@ if(url.pathname==='/api/accounts'&&request.method==='POST'){
  const id=crypto.randomUUID();
  await env.DB.prepare('INSERT INTO bank_accounts(id,bank_name,account_name,account_number,purpose,opening_balance,transfer_role,color) VALUES(?,?,?,?,?,?,?,?)').bind(id,bank,name,number,purpose,opening,['treasurer','vice_president'].includes(v.transfer_role)?v.transfer_role:'treasurer',/^#[0-9a-fA-F]{6}$/.test(String(v.color||''))?String(v.color):'#3768b1').run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','bank_account',id,JSON.stringify({bank_name:bank,account_name:name,account_number:number,purpose,opening_balance:opening})).run();
+ notifyGoogleChat(env,ctx,{mode:'card',title:'เพิ่มบัญชีธนาคารใหม่',subtitle:bank,fields:[{label:'ชื่อบัญชี',value:name},{label:'เลขที่บัญชี',value:number},{label:'แหล่งเงิน',value:purpose},{label:'ผู้รับผิดชอบการโอน',value:v.transfer_role==='vice_president'?'รองประธานสาขา':'เหรัญญิก'},{label:'ยอดเงินตั้งต้น',value:chatAmount(opening)},{label:'ผู้เพิ่มบัญชี',value:u.display_name||u.username}],color:'#1a73e8'});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
@@ -1334,6 +1573,8 @@ if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
  }
  await env.DB.prepare('UPDATE bank_accounts SET bank_name=?,account_name=?,account_number=?,purpose=?,transfer_role=?,color=?,opening_balance=? WHERE id=?').bind(bank,name,number,purpose,transferRole,color,opening,id).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','bank_account',id,JSON.stringify({before:old,after:{bank_name:bank,account_name:name,account_number:number,purpose,transfer_role:transferRole,color,opening_balance:opening,balance:v.balance??null}})).run();
+ const currentBalance=await env.DB.prepare("SELECT ?+COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) balance FROM transactions WHERE account_id=? AND transaction_date<?").bind(opening,id,String(Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543)))-543+1)+'-01-01').first();
+ notifyGoogleChat(env,ctx,{mode:'card',title:v.balance!==undefined?'มีการปรับยอดบัญชีธนาคาร':'มีการแก้ไขข้อมูลบัญชีธนาคาร',subtitle:bank+' — '+purpose,fields:[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'บัญชี',value:name+' / '+number},{label:'ผู้รับผิดชอบการโอน',value:transferRole==='vice_president'?'รองประธานสาขา':'เหรัญญิก'},{label:'ยอดคงเหลือปัจจุบัน',value:chatAmount(currentBalance?.balance||0)},{label:'สีประจำบัญชี',value:color},{label:'ยอดก่อนปรับ',value:v.balance!==undefined?chatAmount(Number(old.opening_balance)): '-' }],color:'#d93025'});
  return json({ok:true});
 }
 if(url.pathname==='/api/transactions'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูรายการการเงินทั้งหมด'},403);const rows=await env.DB.prepare("SELECT t.*,a.bank_name,COALESCE((SELECT json_group_array(json_object('id',fa.id,'name',fa.file_name)) FROM file_attachments fa WHERE fa.entity_type='transaction' AND fa.entity_id=t.id AND fa.field='proof'),'[]') extra_proofs FROM transactions t JOIN bank_accounts a ON a.id=t.account_id ORDER BY t.transaction_date DESC,t.created_at DESC LIMIT 200").all();return json({items:rows.results||[]})}
@@ -1341,7 +1582,7 @@ if(url.pathname==='/api/summary'){if(['member','vice_president'].includes(u.role
 
 if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบรายการการเงินได้'},403);
- const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,type,description,proof_key FROM transactions WHERE id=?').bind(id).first();
+ const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,type,account_id,amount,category,description,transaction_date,proof_key FROM transactions WHERE id=?').bind(id).first();
  if(!row)return json({message:'ไม่พบรายการทางการเงิน'},404);
  const txAttachments=await env.DB.prepare("SELECT id,object_key FROM file_attachments WHERE entity_type='transaction' AND entity_id=?").bind(id).all();
  for(const attachment of txAttachments.results||[])try{await env.FILES.delete(attachment.object_key)}catch(_){}
@@ -1371,6 +1612,8 @@ if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  if(row.proof_key)try{await env.FILES.delete(row.proof_key)}catch(_){}
  await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(id).run();
  await env.DB.prepare("DELETE FROM audit_logs WHERE entity='transaction' AND entity_id=?").bind(id).run();
+ const account=await env.DB.prepare('SELECT bank_name,purpose FROM bank_accounts WHERE id=?').bind(row.account_id).first();
+ emitFinanceCard(env,ctx,'มีการลบรายการธุรกรรม',row.description,[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ประเภท',value:row.type==='income'?'รายรับ':row.type==='expense'?'รายจ่าย':'เงินสมทบ'},{label:'จำนวนเงินที่ลบ',value:chatAmount(row.amount)},{label:'บัญชี',value:(account?.bank_name||'')+' — '+(account?.purpose||'')},{label:'วันที่รายการ',value:row.transaction_date},{label:'รายการเชื่อมโยงที่ลบ',value:relatedRequests.length+' คำขอเบิกจ่าย'}],'#d93025');
  return json({ok:true,linked_reimbursements_removed:relatedRequests.length});
 }
 if(url.pathname==='/api/transactions'&&request.method==='POST'){
@@ -1391,6 +1634,10 @@ if(url.pathname==='/api/transactions'&&request.method==='POST'){
   statements.unshift(env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key,project_id) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,v.type,v.account_id,amount,String(v.category).trim(),String(v.description).trim(),v.transaction_date,u.id,proofKey,v.project_id||null));
   statements.push(env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','transaction',id,JSON.stringify({type:v.type,amount,account_id:v.account_id,proof_count:files.length})));
   await env.DB.batch(statements);
+  const accountInfo=await env.DB.prepare('SELECT bank_name,purpose,opening_balance FROM bank_accounts WHERE id=?').bind(v.account_id).first();
+  const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543))),cutoff=String(activeYear-543+1)+'-01-01';
+  const balance=await env.DB.prepare("SELECT ?+COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) balance FROM transactions WHERE account_id=? AND transaction_date<?").bind(accountInfo?.opening_balance||0,v.account_id,cutoff).first();
+  notifyGoogleChat(env,ctx,{mode:'card',title:v.type==='income'?'มีรายการรายรับใหม่':'มีรายการรายจ่ายใหม่',subtitle:String(v.description).trim(),fields:[{label:'ผู้บันทึก',value:u.display_name||u.username},{label:'ประเภท',value:v.type==='income'?'รายรับ':'รายจ่าย'},{label:'จำนวนเงิน',value:chatAmount(amount)},{label:'บัญชี',value:(accountInfo?.bank_name||'')+' — '+(accountInfo?.purpose||'')},{label:'หมวดหมู่',value:String(v.category)},{label:'วันที่',value:String(v.transaction_date)},{label:'หลักฐาน',value:files.length+' ไฟล์'},{label:'ยอดคงเหลือหลังบันทึก',value:chatAmount(balance?.balance||0)}],color:v.type==='income'?'#188038':'#d93025'});
   return json({ok:true,id,proof_count:files.length});
  }catch(error){for(const key of uploaded)try{await env.FILES.delete(key)}catch(_){}throw error}
 }
@@ -1489,27 +1736,43 @@ if(url.pathname==='/api/members/role'&&request.method==='POST'){
  return json({ok:true});
 }
 if(url.pathname==='/api/contributions'&&request.method==='GET'){
- const periods=await env.DB.prepare("SELECT p.*,COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='approved' THEN cp.amount ELSE 0 END),0) my_paid,COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='pending' THEN cp.amount ELSE 0 END),0) my_pending,MAX(0,p.amount-COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='approved' THEN cp.amount ELSE 0 END),0)) my_due,CASE WHEN julianday('now','+7 hours')>julianday(p.due_at) AND p.amount>COALESCE(SUM(CASE WHEN cp.user_id=? AND cp.status='approved' THEN cp.amount ELSE 0 END),0) THEN CAST(julianday(date('now','+7 hours'))-julianday(date(p.due_at)) AS INTEGER)*p.late_fee_per_day ELSE 0 END late_fee FROM contribution_periods p LEFT JOIN contribution_payments cp ON cp.period_id=p.id GROUP BY p.id ORDER BY p.week_start DESC").bind(u.id,u.id,u.id,u.id).all();
- const admin=['super_admin','treasurer'].includes(u.role);
- const payments=admin?await env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 200').all():await env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all();
- const configRows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all();return json({periods:periods.results||[],payments:payments.results||[],settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
+ const admin=['super_admin','treasurer'].includes(u.role),today=isoBangkokDay();
+ const [periodRows,paymentRows,configRows]=await Promise.all([
+  env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start DESC').all(),
+  admin?env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
+  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all()
+ ]);
+ const periods=[];
+ for(const period of periodRows.results||[]){
+  const mine=(paymentRows.results||[]).filter(payment=>payment.period_id===period.id&&payment.user_id===u.id);
+  const debt=await ensureContributionSettledAt(env,period,u.id,mine,today);
+  periods.push({...period,my_paid:debt.approved,my_pending:debt.pending,my_due:debt.principalDue,late_fee:debt.feeDue,my_fee_paid:debt.feePaid,my_total_due:debt.totalDue,late_days:debt.lateDays,settled_at:debt.settledAt});
+ }
+ let memberBalances=[];
+ if(admin){
+  const summary=await collectContributionDebts(env,today);
+  memberBalances=summary.people.map(person=>({...person,username:person.username||''}));
+ }
+ return json({periods,payments:paymentRows.results||[],member_balances:memberBalances,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
 }
 if(url.pathname==='/api/contributions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์กำหนดรอบเงินสมทบ'},403);
- const v=await request.json(),amount=Math.round(Number(v.amount)*100),weekStart=String(v.week_start||'');
- if(!v.title||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)||!v.due_at||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลรอบเงินสมทบและกำหนดยอดเงินให้มากกว่า 0 บาท'},400);
- if(new Date(weekStart+'T00:00:00Z').getUTCDay()!==1)return json({message:'วันที่เริ่มรอบเงินสมทบต้องเป็นวันจันทร์'},400);
+ const v=await request.json(),amount=Math.round(Number(v.amount)*100),weekStart=String(v.week_start||''),dueAt=String(v.due_at||''),expectedDue=isoAddDays(weekStart,2);
+ if(!v.title||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueAt)||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลรอบเงินสมทบและยอดเงิน'},400);
+ if(new Date(weekStart+'T00:00:00Z').getUTCDay()!==1||dueAt.slice(0,10)!==expectedDue)return json({message:'รอบเงินสมทบต้องเริ่มวันจันทร์และครบกำหนดวันพุธของสัปดาห์เดียวกัน'},400);
  const duplicate=await env.DB.prepare('SELECT id FROM contribution_periods WHERE week_start=?').bind(weekStart).first();if(duplicate)return json({message:'มีรอบเงินสมทบสำหรับสัปดาห์นี้แล้ว'},409);
- const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first();
- const late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
- await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,v.due_at,amount,late,u.id).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id).run();
+ const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first(),late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
+ await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,dueAt,amount,late,u.id).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
+ notifyGoogleChat(env,ctx,{mode:'card',title:'กำหนดรอบเงินสมทบใหม่',subtitle:String(v.title).trim(),fields:[{label:'เงินสมทบต่อคน',value:chatAmount(amount)},{label:'กำหนดชำระ',value:dueAt},{label:'ค่าปรับ',value:chatAmount(late)+' ต่อวัน'}],color:'#1a73e8'});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบประวัติเงินสมทบได้'},403);
- const v=await request.json(),id=String(v.id||''),payment=await env.DB.prepare('SELECT id,proof_key,status FROM contribution_payments WHERE id=?').bind(id).first();
+ const v=await request.json(),id=String(v.id||''),payment=await env.DB.prepare('SELECT id,period_id,user_id,amount,proof_key,status FROM contribution_payments WHERE id=?').bind(id).first();
  if(!payment)return json({message:'ไม่พบประวัติเงินสมทบ'},404);
+ const paymentMember=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(payment.user_id).first();
+ const paymentPeriod=await env.DB.prepare('SELECT title FROM contribution_periods WHERE id=?').bind(payment.period_id).first();
  if(payment.proof_key)try{await env.FILES.delete(payment.proof_key)}catch(_){}
  const transactions=await env.DB.prepare("SELECT id,proof_key FROM transactions WHERE type='contribution' AND description=?").bind('เงินสมทบสาขา '+id).all();
  for(const tx of transactions.results||[]){if(tx.proof_key&&tx.proof_key!==payment.proof_key)try{await env.FILES.delete(tx.proof_key)}catch(_){}await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(tx.id).run();}
@@ -1517,18 +1780,23 @@ if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
   env.DB.prepare("DELETE FROM audit_logs WHERE entity='contribution_payment' AND entity_id=?").bind(id),
   env.DB.prepare('DELETE FROM contribution_payments WHERE id=?').bind(id)
  ]);
+ emitFinanceCard(env,ctx,'มีการลบประวัติเงินสมทบ',paymentPeriod?.title||'เงินสมทบสาขา',[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'สมาชิก',value:paymentMember?.display_name||paymentMember?.username||'สมาชิก'},{label:'จำนวนเงินที่ลบ',value:chatAmount(payment.amount)},{label:'สถานะเดิม',value:payment.status==='approved'?'ยืนยันแล้ว':payment.status==='pending'?'รอตรวจสอบ':'ไม่อนุมัติ'}],'#d93025');
  return json({ok:true});
 }
 if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
  const form=await request.formData(),periodId=String(form.get('period_id')||''),amount=Math.round(Number(form.get('amount'))*100),file=form.get('proof');
  if(!periodId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบจำนวนเงินและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
- const period=await env.DB.prepare("SELECT p.id,p.amount,COALESCE(SUM(CASE WHEN cp.status='approved' THEN cp.amount ELSE 0 END),0) approved_amount,COALESCE(SUM(CASE WHEN cp.status='pending' THEN cp.amount ELSE 0 END),0) pending_amount,CASE WHEN julianday('now','+7 hours')>julianday(p.due_at) AND p.amount>COALESCE(SUM(CASE WHEN cp.status='approved' THEN cp.amount ELSE 0 END),0) THEN CAST(julianday(date('now','+7 hours'))-julianday(date(p.due_at)) AS INTEGER)*p.late_fee_per_day ELSE 0 END late_fee FROM contribution_periods p LEFT JOIN contribution_payments cp ON cp.period_id=p.id WHERE p.id=? GROUP BY p.id").bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
- const payable=Math.max(0,period.amount-period.approved_amount+period.late_fee-period.pending_amount);if(amount>payable)return json({message:'จำนวนเงินเกินยอดที่ต้องชำระคงเหลือ'},400);
+ const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
+ const existing=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(periodId,u.id).all();
+ const debt=await ensureContributionSettledAt(env,period,u.id,existing.results||[],isoBangkokDay()),payable=Math.max(0,debt.totalDue-debt.pending);
+ if(amount>payable)return json({message:'จำนวนเงินเกินยอดที่ต้องชำระคงเหลือ รวมค่าปรับสะสม '+chatAmount(debt.feeDue)},400);
  const id=crypto.randomUUID(),ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='contributions/'+new Date().getFullYear()+'/'+id+'.'+ext;
  await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
  await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status) VALUES(?,?,?,?,?,?)').bind(id,periodId,u.id,amount,key,'pending').run();
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีรายการเงินสมทบส่งตรวจสอบ','มีสมาชิกส่งรายการชำระเงินสมทบ').run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id,JSON.stringify({period_id:periodId,amount,fee_due_at_submission:debt.feeDue})).run();
+ const member=await env.DB.prepare('SELECT display_name FROM users WHERE id=?').bind(u.id).first();
+ notifyGoogleChat(env,ctx,{mode:'card',title:'สมาชิกส่งหลักฐานเงินสมทบ',subtitle:period.title,fields:[{label:'สมาชิก',value:member?.display_name||u.username},{label:'ยอดที่ส่งตรวจสอบ',value:chatAmount(amount)},{label:'ค่าปรับคงค้างปัจจุบัน',value:chatAmount(debt.feeDue)},{label:'สถานะ',value:'รอเหรัญญิกตรวจสอบ'}],color:'#1a73e8'});
  return json({ok:true,id});
 }
 const contributionProof=url.pathname.match(/^\/api\/contributions\/proof\/([a-f0-9-]+)$/i);
@@ -1539,19 +1807,44 @@ if(contributionProof&&request.method==='GET'){
  const object=await env.FILES.get(payment.proof_key);if(!object)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
  return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 }
+if(url.pathname==='/api/contributions/remind'&&request.method==='POST'){
+ if(!['super_admin','treasurer'].includes(u.role))return json({message:'เฉพาะผู้ดูแลระบบสูงสุดหรือเหรัญญิกเท่านั้นที่ทวงเงินสมทบได้'},403);
+ const v=await request.json(),userId=String(v.user_id||'').trim()||null;
+ if(!v.all&&!userId)return json({message:'กรุณาเลือกรายบุคคลหรือทวงสมาชิกที่ค้างชำระทั้งหมด'},400);
+ if(v.all&&userId)return json({message:'กรุณาเลือกวิธีทวงเงินเพียงแบบเดียว'},400);
+ if(userId){const target=await env.DB.prepare('SELECT id FROM users WHERE id=? AND active=1 AND role<>\'super_admin\'').bind(userId).first();if(!target)return json({message:'ไม่พบบัญชีสมาชิกที่ใช้งานอยู่'},404)}
+ const result=await sendManualContributionReminder(env,userId,u.id);
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'remind','contribution_member',userId||'all',JSON.stringify({sent:result.sent,scope:userId?'individual':'all'})).run();
+ return json({ok:true,...result});
+}
 if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ตรวจสอบเงินสมทบ'},403);
  const v=await request.json();if(!['approved','rejected'].includes(v.status)||!v.payment_id)return json({message:'ข้อมูลการตรวจสอบไม่ถูกต้อง'},400);
  const p=await env.DB.prepare("SELECT id,user_id,period_id,amount,proof_key FROM contribution_payments WHERE id=? AND status='pending'").bind(v.payment_id).first();if(!p)return json({message:'ไม่พบรายการที่รอตรวจสอบ'},404);
- await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,review_note=? WHERE id=?').bind(v.status,u.id,String(v.note||''),p.id).run();
+ const reviewed=await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=datetime(\'now\',\'+7 hours\'),review_note=? WHERE id=? AND status=\'pending\'').bind(v.status,u.id,String(v.note||'').trim(),p.id).run();
+ if((reviewed.meta?.changes||0)!==1)return json({message:'รายการนี้ได้รับการตรวจสอบไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
+ const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(p.period_id).first();
+ const member=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(p.user_id).first();
+ let debt=null,creditAccount=null,creditBalance=null;
  if(v.status==='approved'){
-  const period=await env.DB.prepare('SELECT amount FROM contribution_periods WHERE id=?').bind(p.period_id).first();
-  const account=await env.DB.prepare("SELECT id FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
-  if(account)await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,new Date().toISOString().slice(0,10),u.id,p.proof_key).run();
-  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'ผลการตรวจสอบเงินสมทบ','รายการเงินสมทบของท่านได้รับการอนุมัติแล้ว').run();
+  const account=await env.DB.prepare("SELECT id,bank_name,purpose,opening_balance FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
+  creditAccount=account||null;
+  if(account){
+   await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,isoBangkokDay(),u.id,p.proof_key).run();
+   const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543))),cutoff=String(activeYear-543+1)+'-01-01';
+   const balanceRow=await env.DB.prepare("SELECT ?+COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) balance FROM transactions WHERE account_id=? AND transaction_date<?").bind(account.opening_balance||0,account.id,cutoff).first();
+   creditBalance=balanceRow?.balance??null;
+  }
+  const payments=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(p.period_id,p.user_id).all();
+  debt=await ensureContributionSettledAt(env,period,p.user_id,payments.results||[],isoBangkokDay());
+  const body=debt.totalDue===0?'เหรัญญิกยืนยันว่าได้รับเงินสมทบและค่าปรับครบแล้ว ระบบหยุดคิดค่าปรับสำหรับรอบนี้':'ระบบยืนยันยอดที่ตรวจสอบแล้ว '+chatAmount(p.amount)+' ยังคงมียอดค้าง '+chatAmount(debt.totalDue)+' (ค่าปรับสะสม '+chatAmount(debt.feeDue)+') และจะคิดค่าปรับเพิ่มวันละ 5 บาทจนกว่าจะได้รับครบ';
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'ผลการตรวจสอบเงินสมทบ',body).run();
+ }else{
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'หลักฐานเงินสมทบต้องแก้ไข','เหรัญญิกไม่อนุมัติหลักฐานเงินสมทบ'+(v.note?' เนื่องจาก: '+String(v.note).trim():'' )+' กรุณาตรวจสอบและส่งหลักฐานใหม่').run();
  }
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status})).run();
- return json({ok:true});
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status,note:String(v.note||''),user_id:p.user_id,amount:p.amount,remaining_due:debt?.totalDue??null,fee_due:debt?.feeDue??null,settled:debt?.settled??false})).run();
+ emitFinanceCard(env,ctx,v.status==='approved'?'เหรัญญิกยืนยันเงินสมทบ':'เหรัญญิกตีกลับหลักฐานเงินสมทบ',period?.title||'เงินสมทบสาขา',[{label:'สมาชิก',value:member?.display_name||member?.username||'สมาชิก'},{label:'ยอดที่ตรวจสอบ',value:chatAmount(p.amount)},{label:'บัญชีรับเงิน',value:creditAccount?creditAccount.bank_name+' — '+creditAccount.purpose:'ไม่พบบัญชีรับเงิน'},{label:'ผู้ตรวจสอบ',value:u.display_name||u.username||'เหรัญญิก'},{label:'ผลการตรวจสอบ',value:v.status==='approved'?'ยืนยันแล้ว':'ไม่อนุมัติ'},{label:'เหตุผล',value:v.status==='rejected'?(String(v.note||'ไม่ระบุเหตุผล')):'-'},{label:'ยอดคงเหลือบัญชีหลังรับเงิน',value:creditBalance===null?'-':chatAmount(creditBalance)},{label:'ยอดคงเหลือสมาชิก',value:debt?chatAmount(debt.totalDue):'-'},{label:'ค่าปรับสะสม',value:debt?chatAmount(debt.feeDue):'-'},{label:'การคิดค่าปรับ',value:debt?.settled?'หยุดคิดแล้ว':'คิดเพิ่มวันละ 5 บาทจนกว่าจะชำระครบ'}],v.status==='approved'?'#188038':'#d93025');
+ return json({ok:true,settled:!!debt?.settled,remaining_due:debt?.totalDue??null});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
  const admin=['super_admin','president','vice_president','treasurer'].includes(u.role);
@@ -1561,8 +1854,8 @@ if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
  return json({items:rows.results||[]});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='POST'){
- const form=await request.formData(),purpose=String(form.get('purpose')||'').trim(),amount=Math.round(Number(form.get('amount'))*100),requestedDate=String(form.get('requested_date')||''),sourceAccountId=String(form.get('source_account_id')||''),files=form.getAll('proof').filter(file=>file&&typeof file.stream==='function'&&file.size>0);
- if(!purpose||!requestedDate||!sourceAccountId||!Number.isSafeInteger(amount)||amount<=0||!files.length||files.length>10||files.some(file=>file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))||files.reduce((sum,file)=>sum+file.size,0)>40*1024*1024)return json({message:'กรุณาระบุข้อมูลให้ครบ และแนบเอกสาร 1–10 ไฟล์ ไฟล์ละไม่เกิน 10 MB รวมไม่เกิน 40 MB (JPG, PNG หรือ PDF)'},400);
+ const form=await request.formData(),purpose=String(form.get('purpose')||'').trim(),recipientName=String(form.get('recipient_name')||'').trim(),amount=Math.round(Number(form.get('amount'))*100),requestedDate=String(form.get('requested_date')||''),sourceAccountId=String(form.get('source_account_id')||''),files=form.getAll('proof').filter(file=>file&&typeof file.stream==='function'&&file.size>0);
+ if(!purpose||!recipientName||recipientName.length>180||!requestedDate||!sourceAccountId||!Number.isSafeInteger(amount)||amount<=0||!files.length||files.length>10||files.some(file=>file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))||files.reduce((sum,file)=>sum+file.size,0)>40*1024*1024)return json({message:'กรุณาระบุข้อมูลให้ครบ และแนบเอกสาร 1–10 ไฟล์ ไฟล์ละไม่เกิน 10 MB รวมไม่เกิน 40 MB (JPG, PNG หรือ PDF)'},400);
  const source=await env.DB.prepare('SELECT id,bank_name,purpose,transfer_role FROM bank_accounts WHERE id=? AND active=1').bind(sourceAccountId).first();
  if(!source)return json({message:'ไม่พบแหล่งเงินหรือบัญชีที่เลือก'},404);
  const requiredRoles=['treasurer','vice_president','president'].filter(role=>role!==u.role),firstStage=requiredRoles[0]||'treasurer',initialStatus='pending_'+firstStage,id=crypto.randomUUID(),uploaded=[],statements=[];
@@ -1570,19 +1863,21 @@ if(url.pathname==='/api/reimbursements'&&request.method==='POST'){
   for(let index=0;index<files.length;index++){
    const file=files[index],ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='reimbursements/'+new Date().getFullYear()+'/'+id+'/request-'+(index+1)+'.'+ext;
    await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});uploaded.push(key);
-   if(index===0)statements.push(env.DB.prepare('INSERT INTO reimbursement_requests(id,requester_id,purpose,amount,requested_date,status,proof_key,source_account_id) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,purpose,amount,requestedDate,initialStatus,key,sourceAccountId));
+   if(index===0)statements.push(env.DB.prepare('INSERT INTO reimbursement_requests(id,requester_id,purpose,amount,requested_date,status,proof_key,source_account_id,recipient_name) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,u.id,purpose,amount,requestedDate,initialStatus,key,sourceAccountId,recipientName));
    else statements.push(env.DB.prepare('INSERT INTO file_attachments(id,entity_type,entity_id,field,object_key,file_name,content_type,size) VALUES(?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'reimbursement',id,'request_proof',key,String(file.name||'เอกสารประกอบ').slice(0,180),file.type,file.size));
   }
   statements.push(env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีคำขอเบิกจ่ายใหม่','มีคำขอเบิกจาก '+source.purpose+' ส่งให้กรรมการตรวจสอบตามลำดับ'));
   statements.push(env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','reimbursement',id,JSON.stringify({purpose,amount,source_account_id:sourceAccountId,source_purpose:source.purpose,transfer_role:source.transfer_role,initial_status:initialStatus,proof_count:files.length})));
   await env.DB.batch(statements);
+  const assignee=await env.DB.prepare('SELECT display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at LIMIT 1').bind(source.transfer_role).first();
+  notifyGoogleChat(env,ctx,{mode:'card',title:'มีคำขอเบิกจ่ายใหม่',subtitle:purpose,fields:[{label:'ผู้ขอเบิก',value:u.display_name||u.username},{label:'ผู้รับเงิน',value:recipientName},{label:'จำนวนเงิน',value:chatAmount(amount)},{label:'แหล่งเงิน',value:source.purpose+' ('+source.bank_name+')'},{label:'ผู้รับผิดชอบการโอน',value:(source.transfer_role==='vice_president'?'รองประธานสาขา':'เหรัญญิก')+(assignee?' · '+(assignee.display_name||assignee.username):'')},{label:'สถานะ',value:initialStatus},{label:'เอกสารประกอบ',value:files.length+' ไฟล์'}],color:'#1a73e8'});
   return json({ok:true,id,status:initialStatus,proof_count:files.length});
  }catch(error){for(const key of uploaded)try{await env.FILES.delete(key)}catch(_){}throw error}
 }
 if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  const isForm=(request.headers.get('content-type')||'').includes('multipart/form-data'),form=isForm?await request.formData():null,v=isForm?Object.fromEntries(form.entries()):await request.json(),r=await env.DB.prepare('SELECT * FROM reimbursement_requests WHERE id=?').bind(v.request_id).first();
  if(!r)return json({message:'ไม่พบคำขอเบิกจ่าย'},404);
- const requester=await env.DB.prepare('SELECT id,role FROM users WHERE id=?').bind(r.requester_id).first();
+ const requester=await env.DB.prepare('SELECT id,role,display_name,username FROM users WHERE id=?').bind(r.requester_id).first();
  if(!requester)return json({message:'ไม่พบข้อมูลผู้ขอเบิก'},404);
  const requiredRoles=['treasurer','vice_president','president'].filter(role=>role!==requester.role);
  const fieldMap={treasurer:{id:'treasurer_id',at:'treasurer_at'},vice_president:{id:'vice_president_id',at:'vice_president_at'},president:{id:'president_id',at:'president_at'}};
@@ -1638,6 +1933,8 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
     env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'ผลการดำเนินการเบิกจ่าย','คำขอเบิกของท่านได้รับการโอนเงินจาก '+account.purpose+' เรียบร้อยแล้ว')
    ]);
    if((batch[1]?.meta?.changes||0)!==1)throw new Error('Payout status update was not applied');
+   const approverSummary=requiredRoles.map(role=>{const label={treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[role];return label+': '+String(r[fieldMap[role].id]||'ไม่ระบุ')}).join(' · ');
+   emitFinanceCard(env,ctx,'บันทึกการโอนเงินสำเร็จ',r.purpose,[{label:'ผู้โอน',value:u.display_name||u.username},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'แหล่งเงิน',value:account.bank_name+' — '+account.purpose},{label:'ผู้อนุมัติ',value:approverSummary},{label:'หลักฐานการโอน',value:files.length+' ไฟล์'}],'#188038');
    return json({ok:true,status:'paid',proof_count:files.length});
   }catch(error){
    for(const fileKey of uploaded)try{await env.FILES.delete(fileKey)}catch(_){}
@@ -1647,13 +1944,18 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  }else return json({message:'ไม่รู้จักคำสั่ง'},400);
  await env.DB.prepare('INSERT INTO reimbursement_approvals(id,request_id,actor_id,stage,decision,note) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),r.id,u.id,stage,v.action,String(v.note||'')).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.action,'reimbursement',r.id,JSON.stringify({from:stage,to:next,requester_id:r.requester_id,requester_role:requester.role,treasurer_id:r.treasurer_id,vice_president_id:r.vice_president_id,president_id:r.president_id})).run();
- await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่ายของท่านเปลี่ยนสถานะเป็น '+next).run();
+ await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่ายของท่านเปลี่ยนสถานะเป็น '+next+(v.note?' เหตุผล: '+String(v.note):'')).run();
+ const transferAccount=r.source_account_id?await env.DB.prepare('SELECT bank_name,purpose,transfer_role FROM bank_accounts WHERE id=?').bind(r.source_account_id).first():null;
+ const transferAssignee=transferAccount?await env.DB.prepare('SELECT display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at LIMIT 1').bind(transferAccount.transfer_role).first():null;
+ emitFinanceCard(env,ctx,v.action==='approve'?'คำขอเบิกจ่ายได้รับการอนุมัติ':'คำขอเบิกจ่ายถูกตีกลับ',r.purpose,[{label:'ผู้ขอเบิก',value:requester.display_name||requester.username||r.requester_id},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ขั้นตอน',value:stage},{label:'ผลการดำเนินการ',value:v.action==='approve'?'อนุมัติแล้ว':'ไม่อนุมัติ'},{label:'สถานะถัดไป',value:next},{label:'แหล่งเงิน',value:transferAccount?transferAccount.bank_name+' — '+transferAccount.purpose:'ไม่ระบุ'},{label:'ผู้รับผิดชอบโอนเงิน',value:transferAccount?({treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา'}[transferAccount.transfer_role]||'ผู้รับผิดชอบ')+(transferAssignee?' · '+(transferAssignee.display_name||transferAssignee.username):''):'ไม่ระบุ'},{label:'เหตุผล',value:v.action==='reject'?(String(v.note||'ไม่ระบุเหตุผล')):'-'}],v.action==='approve'?'#188038':'#d93025');
  return json({ok:true,status:next});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบคำขอเบิกจ่ายได้'},403);
  const v=await request.json(),id=String(v.id||''),r=await env.DB.prepare('SELECT * FROM reimbursement_requests WHERE id=?').bind(id).first();
  if(!r)return json({message:'ไม่พบคำขอเบิกจ่าย'},404);
+ const requesterInfo=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(r.requester_id).first();
+ const sourceInfo=r.source_account_id?await env.DB.prepare('SELECT bank_name,purpose FROM bank_accounts WHERE id=?').bind(r.source_account_id).first():null;
  const audit=await env.DB.prepare("SELECT details FROM audit_logs WHERE entity='reimbursement' AND entity_id=? AND action='pay'").bind(id).all();
  let transactionIds=[];for(const row of audit.results||[])try{const details=JSON.parse(row.details||'{}');if(details.transaction_id)transactionIds.push(details.transaction_id)}catch(_){}
  const reimbursementAttachments=await env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_type='reimbursement' AND entity_id=?").bind(id).all();
@@ -1674,6 +1976,7 @@ if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
   env.DB.prepare("DELETE FROM audit_logs WHERE entity='reimbursement' AND entity_id=?").bind(id),
   env.DB.prepare('DELETE FROM reimbursement_requests WHERE id=?').bind(id)
  ]);
+ emitFinanceCard(env,ctx,'มีการลบคำขอเบิกจ่าย',r.purpose,[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ผู้ขอเบิก',value:requesterInfo?.display_name||requesterInfo?.username||r.requester_id},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'แหล่งเงิน',value:sourceInfo?sourceInfo.bank_name+' — '+sourceInfo.purpose:'ไม่ระบุ'},{label:'สถานะก่อนลบ',value:r.status},{label:'ประวัติการโอนที่ลบ',value:transactionIds.length+' รายการ'}],'#d93025');
  return json({ok:true});
 }
 const reimbursementProof=url.pathname.match(/^\/api\/reimbursements\/proof\/([a-f0-9-]+)$/i);
@@ -1763,8 +2066,58 @@ if(url.pathname==='/api/reports.csv'&&request.method==='GET'){if(!['super_admin'
  for(const m of (month?[month]:Array.from({length:12},(_,i)=>i+1))){const x=byMonth.get(m)||{income:0,expense:0,contributions:0};const op=balance;balance+=x.income-x.expense+x.contributions;lines.push([m,op/100,x.income/100,x.expense/100,x.contributions/100,balance/100].join(','))}
  return new Response('\\uFEFF'+lines.join('\\r\\n'),{headers:{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="ssfinance-report-'+year+'.csv"','cache-control':'no-store'}});
 }
+if(url.pathname==='/api/google-chat/config'&&request.method==='GET'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการการเชื่อมต่อ Google Chat ได้'},403);
+ const config=await getGoogleChatConfig(env);
+ return json({enabled:config.enabled,webhook_configured:!!config.webhookUrl,card_app_configured:!!(config.serviceAccount&&config.spaceName),space_name:config.spaceName||''});
+}
+if(url.pathname==='/api/google-chat/config'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการการเชื่อมต่อ Google Chat ได้'},403);
+ const v=await request.json(),enabled=v.enabled===true||String(v.enabled)==='true',webhook=String(v.webhook_url||'').trim(),serviceText=String(v.service_account_json||'').trim(),space=String(v.space_name||'').trim();
+ if(webhook&&!validateGoogleWebhook(webhook))return json({message:'Webhook URL ไม่ถูกต้อง กรุณาใช้ URL จาก Google Chat Incoming Webhook'},400);
+ let service=null;
+ if(serviceText){
+  if(serviceText.length>20000)return json({message:'ไฟล์ Service Account มีขนาดใหญ่เกินกำหนด'},400);
+  try{service=JSON.parse(serviceText)}catch(_){return json({message:'ข้อมูล Service Account JSON ไม่ถูกต้อง'},400)}
+  if(service.type!=='service_account'||!service.client_email||!service.private_key)return json({message:'ต้องเป็น Google Cloud Service Account JSON ที่มี client_email และ private_key'},400);
+  if(!/^.+@.+\.iam\.gserviceaccount\.com$/.test(String(service.client_email)))return json({message:'อีเมล Service Account ไม่ถูกต้อง'},400);
+ }
+ if(service&&(!/^spaces\/[A-Za-z0-9_-]+$/.test(space)))return json({message:'กรุณาระบุ Google Chat Space ในรูปแบบ spaces/รหัสห้อง'},400);
+ const existingConfig=await getGoogleChatConfig(env);
+ const nextWebhook=v.clear_webhook===true?'':(webhook||existingConfig.webhookUrl);
+ const nextService=v.clear_card_app===true?null:(service||existingConfig.serviceAccount);
+ const nextSpace=v.clear_card_app===true?'':(space||existingConfig.spaceName);
+ if(enabled&&!nextWebhook&&!(nextService&&nextSpace))return json({message:'กรุณาตั้งค่า Incoming Webhook หรือ Google Chat App อย่างน้อย 1 ช่องทางก่อนเปิดใช้งาน'},400);
+ const updates=[];
+ if(v.clear_webhook===true)updates.push(['google_chat_webhook_enc','']);
+ else if(webhook)updates.push(['google_chat_webhook_enc',await encryptGoogleChatValue(env,webhook)]);
+ if(v.clear_card_app===true){updates.push(['google_chat_service_account_enc',''],['google_chat_space_name',''])}
+ else{
+  if(service)updates.push(['google_chat_service_account_enc',await encryptGoogleChatValue(env,JSON.stringify(service))]);
+  if(space){if(!/^spaces\/[A-Za-z0-9_-]+$/.test(space))return json({message:'ชื่อห้อง Google Chat ไม่ถูกต้อง'},400);updates.push(['google_chat_space_name',space])}
+ }
+ updates.push(['google_chat_enabled',enabled?'1':'0']);
+ for(const [key,value] of updates)await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,value).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','google_chat',JSON.stringify({enabled,webhook_configured:!!webhook||undefined,card_app_configured:!!service||undefined,space_name:space||undefined,cleared_webhook:v.clear_webhook===true,cleared_card_app:v.clear_card_app===true})).run();
+ const config=await getGoogleChatConfig(env);
+ return json({ok:true,enabled:config.enabled,webhook_configured:!!config.webhookUrl,card_app_configured:!!(config.serviceAccount&&config.spaceName),space_name:config.spaceName||''});
+}
+if(url.pathname==='/api/google-chat/test'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ทดสอบการเชื่อมต่อได้'},403);
+ const config=await getGoogleChatConfig(env),sent=[];
+ if(config.webhookUrl){
+  await postGoogleWebhook(config.webhookUrl,{text:'*SSFinance | ทดสอบการเชื่อมต่อ Google Chat*\nระบบสามารถส่งข้อความแจ้งเตือนแบบจัดรูปแบบได้แล้ว'});
+  sent.push('ข้อความจัดรูปแบบ (Webhook)');
+ }
+ if(config.serviceAccount&&config.spaceName){
+  await postGoogleChatApp(config.serviceAccount,config.spaceName,{cardsV2:[{cardId:'ssfinance-test',card:{header:{title:'SSFinance | ทดสอบ Google Chat Cards V2',subtitle:'การเชื่อมต่อพร้อมใช้งาน'},sections:[{widgets:[{decoratedText:{topLabel:'สถานะ',text:'<b>เชื่อมต่อ Google Chat App สำเร็จ</b>'}},{textParagraph:{text:'ระบบพร้อมส่งการแจ้งเตือนธุรกรรมสำคัญ'}}]}]}}]});
+  sent.push('การ์ดธุรกรรม (Cards V2)');
+ }
+ if(!sent.length)return json({message:'กรุณาตั้งค่า Incoming Webhook หรือ Google Chat App และเปิดใช้งานก่อน'},400);
+ return json({ok:true,sent});
+}
 if(url.pathname==='/api/settings'&&request.method==='GET'){if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดูการตั้งค่าระบบ'},403);
- const rows=await env.DB.prepare('SELECT key,value FROM settings').all();return json({settings:Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]))});
+ const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key NOT LIKE 'google_chat_%_enc' AND key NOT IN ('google_chat_enabled','google_chat_space_name')").all();return json({settings:Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]))});
 }
 if(url.pathname==='/api/settings/logo'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์เปลี่ยนโลโก้'},403);
@@ -1814,8 +2167,8 @@ if(url.pathname==='/api/settings/logo-scale'&&request.method==='POST'){
 if(url.pathname==='/api/settings'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์แก้ไขการตั้งค่าระบบ'},403);
  const v=await request.json(),amount=Number(v.contribution_amount),fee=Number(v.late_fee_per_day),day=Number(v.contribution_due_day),logoScale=v.logo_scale===undefined?null:Number(v.logo_scale);
- if(!Number.isFinite(amount)||amount<0||!Number.isFinite(fee)||fee<0||!Number.isInteger(day)||day<0||day>6||!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v.contribution_due_time||''))||(logoScale!==null&&(!Number.isInteger(logoScale)||logoScale<80||logoScale>220)))return json({message:'กรุณาตรวจสอบค่าการตั้งค่า'},400);
- const pairs=[['contribution_amount',String(amount)],['late_fee_per_day',String(fee)],['contribution_due_day',String(day)],['contribution_due_time',String(v.contribution_due_time)]];if(logoScale!==null)pairs.push(['logo_scale',String(logoScale)]);
+ if(!Number.isFinite(amount)||amount<0||!Number.isFinite(fee)||fee!==5||day!==3||!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v.contribution_due_time||''))||(logoScale!==null&&(!Number.isInteger(logoScale)||logoScale<80||logoScale>220)))return json({message:'กรุณาตรวจสอบค่าการตั้งค่า'},400);
+ const pairs=[['contribution_amount',String(amount)],['late_fee_per_day','5'],['contribution_due_day',String(day)],['contribution_due_time',String(v.contribution_due_time)]];if(logoScale!==null)pairs.push(['logo_scale',String(logoScale)]);
  for(const pair of pairs)await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(pair[0],pair[1]).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','settings',JSON.stringify(pairs)).run();return json({ok:true});
 }
