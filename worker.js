@@ -1782,19 +1782,38 @@ if(contributionProof&&request.method==='GET'){
  const object=await env.FILES.get(payment.proof_key);if(!object)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
  return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 }
+if(url.pathname==='/api/contributions/remind'&&request.method==='POST'){
+ if(!['super_admin','treasurer'].includes(u.role))return json({message:'เฉพาะผู้ดูแลระบบสูงสุดหรือเหรัญญิกเท่านั้นที่ทวงเงินสมทบได้'},403);
+ const v=await request.json(),userId=String(v.user_id||'').trim()||null;
+ if(!v.all&&!userId)return json({message:'กรุณาเลือกรายบุคคลหรือทวงสมาชิกที่ค้างชำระทั้งหมด'},400);
+ if(v.all&&userId)return json({message:'กรุณาเลือกวิธีทวงเงินเพียงแบบเดียว'},400);
+ if(userId){const target=await env.DB.prepare('SELECT id FROM users WHERE id=? AND active=1 AND role=\'member\'').bind(userId).first();if(!target)return json({message:'ไม่พบบัญชีสมาชิกที่ใช้งานอยู่'},404)}
+ const result=await sendManualContributionReminder(env,userId,u.id);
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'remind','contribution_member',userId||'all',JSON.stringify({sent:result.sent,scope:userId?'individual':'all'})).run();
+ return json({ok:true,...result});
+}
 if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ตรวจสอบเงินสมทบ'},403);
  const v=await request.json();if(!['approved','rejected'].includes(v.status)||!v.payment_id)return json({message:'ข้อมูลการตรวจสอบไม่ถูกต้อง'},400);
  const p=await env.DB.prepare("SELECT id,user_id,period_id,amount,proof_key FROM contribution_payments WHERE id=? AND status='pending'").bind(v.payment_id).first();if(!p)return json({message:'ไม่พบรายการที่รอตรวจสอบ'},404);
- await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,review_note=? WHERE id=?').bind(v.status,u.id,String(v.note||''),p.id).run();
+ const reviewed=await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=datetime(\'now\',\'+7 hours\'),review_note=? WHERE id=? AND status=\'pending\'').bind(v.status,u.id,String(v.note||'').trim(),p.id).run();
+ if((reviewed.meta?.changes||0)!==1)return json({message:'รายการนี้ได้รับการตรวจสอบไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
+ const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(p.period_id).first();
+ const member=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(p.user_id).first();
+ let debt=null;
  if(v.status==='approved'){
-  const period=await env.DB.prepare('SELECT amount FROM contribution_periods WHERE id=?').bind(p.period_id).first();
-  const account=await env.DB.prepare("SELECT id FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
-  if(account)await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,new Date().toISOString().slice(0,10),u.id,p.proof_key).run();
-  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'ผลการตรวจสอบเงินสมทบ','รายการเงินสมทบของท่านได้รับการอนุมัติแล้ว').run();
+  const account=await env.DB.prepare("SELECT id,bank_name,purpose FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
+  if(account)await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,isoBangkokDay(),u.id,p.proof_key).run();
+  const payments=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(p.period_id,p.user_id).all();
+  debt=await ensureContributionSettledAt(env,period,p.user_id,payments.results||[],isoBangkokDay());
+  const body=debt.totalDue===0?'เหรัญญิกยืนยันว่าได้รับเงินสมทบและค่าปรับครบแล้ว ระบบหยุดคิดค่าปรับสำหรับรอบนี้':'ระบบยืนยันยอดที่ตรวจสอบแล้ว '+chatAmount(p.amount)+' ยังคงมียอดค้าง '+chatAmount(debt.totalDue)+' (ค่าปรับสะสม '+chatAmount(debt.feeDue)+') และจะคิดค่าปรับเพิ่มวันละ 5 บาทจนกว่าจะได้รับครบ';
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'ผลการตรวจสอบเงินสมทบ',body).run();
+ }else{
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'หลักฐานเงินสมทบต้องแก้ไข','เหรัญญิกไม่อนุมัติหลักฐานเงินสมทบ'+(v.note?' เนื่องจาก: '+String(v.note).trim():'' )+' กรุณาตรวจสอบและส่งหลักฐานใหม่').run();
  }
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status})).run();
- return json({ok:true});
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status,note:String(v.note||''),user_id:p.user_id,amount:p.amount,remaining_due:debt?.totalDue??null,fee_due:debt?.feeDue??null,settled:debt?.settled??false})).run();
+ emitFinanceCard(env,ctx,v.status==='approved'?'เหรัญญิกยืนยันเงินสมทบ':'เหรัญญิกตีกลับหลักฐานเงินสมทบ',period?.title||'เงินสมทบสาขา',[{label:'สมาชิก',value:member?.display_name||member?.username||'สมาชิก'},{label:'ยอดที่ตรวจสอบ',value:chatAmount(p.amount)},{label:'ผู้ตรวจสอบ',value:u.display_name||u.username||'เหรัญญิก'},{label:'ผลการตรวจสอบ',value:v.status==='approved'?'ยืนยันแล้ว':'ไม่อนุมัติ'},{label:'เหตุผล',value:v.status==='rejected'?(String(v.note||'ไม่ระบุเหตุผล')):'-'},{label:'ยอดคงเหลือหลังตรวจสอบ',value:debt?chatAmount(debt.totalDue):'-'},{label:'ค่าปรับสะสม',value:debt?chatAmount(debt.feeDue):'-'},{label:'การคิดค่าปรับ',value:debt?.settled?'หยุดคิดแล้ว':'คิดเพิ่มวันละ 5 บาทจนกว่าจะชำระครบ'}],v.status==='approved'?'#188038':'#d93025');
+ return json({ok:true,settled:!!debt?.settled,remaining_due:debt?.totalDue??null});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
  const admin=['super_admin','president','vice_president','treasurer'].includes(u.role);
