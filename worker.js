@@ -852,7 +852,7 @@ async function renderGoogleChatMembers(){
  const members=result.members||[];
  const statusLabel=state=>state==='JOINED'?'เข้าร่วมห้องแล้ว':state==='INVITED'?'รอตอบรับคำเชิญ':state||'ไม่ทราบสถานะ';
  const rows=members.map(member=>{
-  const avatar=String(member.avatar_url||'').startsWith('https://')?'<img src="'+esc(member.avatar_url)+'" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover" onerror="this.style.display=\'none\'">':'<span class="avatar" style="width:44px;height:44px;display:grid;place-items:center">'+esc((member.display_name||'G').trim().slice(0,1))+'</span>';
+  const avatar=String(member.avatar_url||'').startsWith('https://')?'<img src="'+esc(member.avatar_url)+'" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover" onerror="this.style.display=\\'none\\'">':'<span class="avatar" style="width:44px;height:44px;display:grid;place-items:center">'+esc((member.display_name||'G').trim().slice(0,1))+'</span>';
   return '<div class="bank" style="align-items:center;gap:14px"><div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">'+avatar+'<div style="min-width:0"><b>'+esc(member.display_name||'ผู้ใช้ Google Chat')+'</b><small>'+esc(member.email||'Google ไม่เปิดเผยอีเมลของสมาชิกนี้')+'</small><small>'+esc(statusLabel(member.state))+'</small></div></div><span class="muted">'+(member.role==='ROLE_MANAGER'?'ผู้จัดการห้อง':'สมาชิก')+'</span></div>'
  }).join('');
  page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance',
