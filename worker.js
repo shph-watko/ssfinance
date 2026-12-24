@@ -852,7 +852,7 @@ async function renderGoogleChatMembers(){
  const members=result.members||[];
  const statusLabel=state=>state==='JOINED'?'เข้าร่วมห้องแล้ว':state==='INVITED'?'รอตอบรับคำเชิญ':state||'ไม่ทราบสถานะ';
  const rows=members.map(member=>{
-  const avatar=String(member.avatar_url||'').startsWith('https://')?'<img src="'+esc(member.avatar_url)+'" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover" onerror="this.style.display=\'none\'">':'<span class="avatar" style="width:44px;height:44px;display:grid;place-items:center">'+esc((member.display_name||'G').trim().slice(0,1))+'</span>';
+  const avatar=String(member.avatar_url||'').startsWith('https://')?'<img src="'+esc(member.avatar_url)+'" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover" onerror="this.style.display=\\'none\\'">':'<span class="avatar" style="width:44px;height:44px;display:grid;place-items:center">'+esc((member.display_name||'G').trim().slice(0,1))+'</span>';
   return '<div class="bank" style="align-items:center;gap:14px"><div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">'+avatar+'<div style="min-width:0"><b>'+esc(member.display_name||'ผู้ใช้ Google Chat')+'</b><small>'+esc(member.email||'Google ไม่เปิดเผยอีเมลของสมาชิกนี้')+'</small><small>'+esc(statusLabel(member.state))+'</small></div></div><span class="muted">'+(member.role==='ROLE_MANAGER'?'ผู้จัดการห้อง':'สมาชิก')+'</span></div>'
  }).join('');
  page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance',
@@ -884,7 +884,7 @@ async function renderGoogleChatSend(){
     node.replaceWith(doc.createTextNode(node.textContent||''));return;
    }
    [...node.attributes].forEach(attr=>{
-    const keep=tag==='A'&&attr.name==='href'&&/^https:\/\//i.test(attr.value) || tag==='FONT'&&attr.name==='color'&&/^#[0-9a-f]{3,8}$/i.test(attr.value);
+    const keep=tag==='A'&&attr.name==='href'&&String(attr.value||'').startsWith('https://') || tag==='FONT'&&attr.name==='color'&&/^#[0-9a-f]{3,8}$/i.test(attr.value);
     if(!keep)node.removeAttribute(attr.name);
    });
   });
@@ -896,7 +896,7 @@ async function renderGoogleChatSend(){
    preview.innerHTML=html.trim()?'<div style="white-space:normal">'+html+'</div>':'<div class="muted">ยังไม่มีข้อความสำหรับพรีวิว</div>';
   }else{
    const title=document.getElementById('gcCardTitle').value.trim(),subtitle=document.getElementById('gcCardSubtitle').value.trim(),section=document.getElementById('gcCardSection').value.trim(),imageUrl=document.getElementById('gcCardImage').value.trim(),body=cleanPreviewHtml(cardEditor.innerHTML),buttonText=document.getElementById('gcCardButtonText').value.trim(),buttonUrl=document.getElementById('gcCardButtonUrl').value.trim();
-   preview.innerHTML='<div style="max-width:520px;margin:auto;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)">'+(imageUrl&&/^https:\/\//i.test(imageUrl)?'<img src="'+esc(imageUrl)+'" alt="" style="width:100%;max-height:180px;object-fit:cover">':'')+'<div style="padding:16px"><h3 style="margin:0 0 4px">'+esc(title||'หัวข้อ Card')+'</h3><div class="muted">'+esc(subtitle)+'</div>'+(section?'<h4>'+esc(section)+'</h4>':'')+'<div>'+body+'</div>'+(buttonText&&buttonUrl?'<div style="margin-top:12px"><span class="badge">'+esc(buttonText)+'</span></div>':'')+'</div></div>';
+   preview.innerHTML='<div style="max-width:520px;margin:auto;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)">'+(imageUrl&&imageUrl.startsWith('https://')?'<img src="'+esc(imageUrl)+'" alt="" style="width:100%;max-height:180px;object-fit:cover">':'')+'<div style="padding:16px"><h3 style="margin:0 0 4px">'+esc(title||'หัวข้อ Card')+'</h3><div class="muted">'+esc(subtitle)+'</div>'+(section?'<h4>'+esc(section)+'</h4>':'')+'<div>'+body+'</div>'+(buttonText&&buttonUrl?'<div style="margin-top:12px"><span class="badge">'+esc(buttonText)+'</span></div>':'')+'</div></div>';
   }
  };
  mode.onchange=()=>{textPanel.classList.toggle('hidden',mode.value!=='text');cardPanel.classList.toggle('hidden',mode.value!=='card');renderPreview()};
