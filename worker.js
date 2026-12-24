@@ -1513,6 +1513,16 @@ if(url.pathname==='/api/settings'&&request.method==='POST'){
  for(const pair of pairs)await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(pair[0],pair[1]).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','settings',JSON.stringify(pairs)).run();return json({ok:true});
 }
+if(url.pathname==='/api/notifications/security'&&request.method==='GET'){
+ const rows=await env.DB.prepare("SELECT id,title,body,created_at FROM notifications WHERE user_id=? AND title='แจ้งเตือนความปลอดภัย' AND read_at IS NULL ORDER BY created_at ASC LIMIT 20").bind(u.id).all();
+ return json({items:rows.results||[]});
+}
+if(url.pathname==='/api/notifications/security/read'&&request.method==='POST'){
+ const v=await request.json(),id=String(v.id||'');
+ const result=await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND title='แจ้งเตือนความปลอดภัย' AND read_at IS NULL").bind(id,u.id).run();
+ if((result.meta?.changes||0)!==1)return json({message:'ไม่พบการแจ้งเตือนที่ยังไม่ได้รับทราบ'},404);
+ return json({ok:true});
+}
 if(url.pathname==='/api/notifications'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT * FROM notifications WHERE user_id IS NULL OR user_id=? ORDER BY created_at DESC LIMIT 100').bind(u.id).all();return json({items:rows.results||[]});
 }
