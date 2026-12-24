@@ -1174,6 +1174,80 @@ async function ensureContributionSettledAt(env,period,userId,payments,asOf=isoBa
  }
  return debt;
 }
+const GOOGLE_CHAT_ADDON_ENDPOINT='https://ssfinance.mywebapp.website/api/google-chat/events';
+const GOOGLE_CHAT_ADDON_SERVICE_EMAIL='service-1071937709481@gcp-sa-gsuiteaddons.iam.gserviceaccount.com';
+let googleChatAddonJwksCache=null,googleChatAddonJwksExpires=0;
+function decodeGoogleJwtPart(part){
+ const normalized=String(part||'').replace(/-/g,'+').replace(/_/g,'/');
+ const padded=normalized+'='.repeat((4-normalized.length%4)%4);
+ const binary=atob(padded),bytes=new Uint8Array(binary.length);
+ for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+ return bytes;
+}
+function parseGoogleJwtJson(part){
+ return JSON.parse(new TextDecoder().decode(decodeGoogleJwtPart(part)));
+}
+async function getGoogleChatAddonJwks(){
+ if(googleChatAddonJwksCache&&googleChatAddonJwksExpires>Date.now())return googleChatAddonJwksCache;
+ const response=await fetch('https://www.googleapis.com/oauth2/v3/certs');
+ if(!response.ok)throw new Error('ไม่สามารถตรวจสอบใบรับรองคำขอ Google Chat ได้');
+ const data=await response.json();
+ if(!Array.isArray(data.keys)||!data.keys.length)throw new Error('ไม่พบกุญแจสาธารณะสำหรับตรวจสอบ Google Chat');
+ googleChatAddonJwksCache=data;
+ googleChatAddonJwksExpires=Date.now()+Math.min(Number(response.headers.get('cache-control')?.match(/max-age=(\\d+)/)?.[1]||3600),3600)*1000;
+ return data;
+}
+async function verifyGoogleChatAddonRequest(request){
+ const authorization=String(request.headers.get('authorization')||'');
+ if(!authorization.startsWith('Bearer '))return false;
+ const token=authorization.slice(7).trim(),parts=token.split('.');
+ if(parts.length!==3)return false;
+ let header,payload;
+ try{header=parseGoogleJwtJson(parts[0]);payload=parseGoogleJwtJson(parts[1])}catch(_){return false}
+ const now=Math.floor(Date.now()/1000),aud=payload.aud;
+ if(header.alg!=='RS256'||!header.kid)return false;
+ if(payload.iss!=='https://accounts.google.com'&&payload.iss!=='accounts.google.com')return false;
+ if(payload.email!==GOOGLE_CHAT_ADDON_SERVICE_EMAIL||payload.email_verified!==true)return false;
+ if(!(aud===GOOGLE_CHAT_ADDON_ENDPOINT||(Array.isArray(aud)&&aud.includes(GOOGLE_CHAT_ADDON_ENDPOINT))))return false;
+ if(!Number.isFinite(Number(payload.exp))||Number(payload.exp)<=now||!Number.isFinite(Number(payload.iat))||Number(payload.iat)>now+60||now-Number(payload.iat)>3600)return false;
+ try{
+  const jwks=await getGoogleChatAddonJwks(),jwk=jwks.keys.find(key=>key.kid===header.kid&&key.kty==='RSA'&&(!key.alg||key.alg==='RS256'));
+  if(!jwk)return false;
+  const publicKey=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  const signature=decodeGoogleJwtPart(parts[2]);
+  const signingInput=new TextEncoder().encode(parts[0]+'.'+parts[1]);
+  return await crypto.subtle.verify('RSASSA-PKCS1-v1_5',publicKey,signature,signingInput);
+ }catch(error){
+  console.error('Google Chat event token verification failed',{message:error?.message});
+  return false;
+ }
+}
+function googleChatAddonMessageResponse(text){
+ return json({hostAppDataAction:{chatDataAction:{createMessageAction:{message:{text}}}}});
+}
+async function handleGoogleChatAddonEvent(request){
+ if(request.method==='OPTIONS')return new Response(null,{status:204});
+ if(request.method!=='POST')return json({message:'Method not allowed'},405);
+ const length=Number(request.headers.get('content-length')||0);
+ if(length>512*1024)return json({message:'Request too large'},413);
+ if(!await verifyGoogleChatAddonRequest(request))return json({message:'Unauthorized Google Chat request'},401);
+ let event;
+ try{event=await request.json()}catch(_){return json({message:'Invalid event payload'},400)}
+ const chat=event?.chat||{};
+ if(chat.addedToSpacePayload){
+  const space=chat.addedToSpacePayload.space||chat.space||{};
+  const displayName=String(space.displayName||'ห้อง Google Chat');
+  return googleChatAddonMessageResponse('เชื่อมต่อ SSFinance กับ '+displayName+' สำเร็จแล้ว ระบบพร้อมส่งการแจ้งเตือนการเงินและบัญชี');
+ }
+ if(chat.messagePayload){
+  return googleChatAddonMessageResponse('SSFinance เป็นระบบแจ้งเตือนการเงินและบัญชี ข้อความแจ้งเตือนจะถูกส่งจากระบบโดยอัตโนมัติ');
+ }
+ if(chat.appCommandPayload){
+  return googleChatAddonMessageResponse('SSFinance ใช้สำหรับส่งการแจ้งเตือนจากระบบบัญชี ไม่รองรับคำสั่งสนทนา');
+ }
+ if(chat.removedFromSpacePayload)return json({});
+ return json({});
+}
 function getGoogleChatConfig(env){
  const enabled=['true','1','yes','on'].includes(String(env.GOOGLE_CHAT_ENABLED||'').trim().toLowerCase());
  const webhookUrl=String(env.GOOGLE_CHAT_WEBHOOK_URL||'').trim();
@@ -1359,7 +1433,7 @@ export default {async scheduled(controller,env,ctx){
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระภายในวันพุธ '+due).run();
   notifyGoogleChat(env,ctx,{mode:'card',title:'สร้างรอบเงินสมทบประจำสัปดาห์',subtitle:title,fields:[{label:'ยอดเงินสมทบ',value:chatAmount(amount)},{label:'วันเริ่มรอบ',value:date},{label:'กำหนดชำระ',value:due},{label:'วันเริ่มค่าปรับ',value:isoAddDays(due.slice(0,10),1)}],color:'#188038'});
  }catch(error){console.error('SSFinance scheduled task failed',{cron:controller?.cron,message:error?.message})}
-},async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}if(url.pathname==='/setup'&&request.method==='GET')return new Response("<!doctype html><html lang='th'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>ตั้งค่าผู้ดูแลระบบ</title><style>body{font-family:Arial,sans-serif;background:#fcf6f8;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:white;padding:30px;border-radius:20px;max-width:420px;width:90%;box-shadow:0 10px 40px #5002}input,button{width:100%;padding:13px;margin:9px 0;border:1px solid #ddd;border-radius:10px;box-sizing:border-box}button{background:#760d35;color:white;border:0}</style><form class='box' id='f'><h2>ตั้งค่าผู้ดูแลระบบครั้งแรก</h2><p>กำหนดรหัสผ่านสำหรับบัญชีผู้ดูแลระบบสูงสุด</p><input id='token' placeholder='รหัสตั้งค่าเริ่มต้น' required><input id='password' type='password' minlength='10' placeholder='กำหนดรหัสผ่านอย่างน้อย 10 ตัวอักษร' required><button>บันทึกและเปิดใช้งาน</button><p id='message'></p></form><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const d=await r.json();document.getElementById('message').textContent=d.message||'เกิดข้อผิดพลาด';if(r.ok)setTimeout(()=>location.href='/',1200)}</script></html>",{headers:{'content-type':'text/html; charset=utf-8'}});if(url.pathname.startsWith('/api/')){if(url.pathname==='/api/bootstrap'&&request.method==='POST'){const count=await env.DB.prepare('SELECT COUNT(*) n FROM users').first();if(count.n>0)return json({message:'ระบบได้รับการตั้งค่าแล้ว'},409);const v=await request.json();if(!env.BOOTSTRAP_TOKEN||v.token!==env.BOOTSTRAP_TOKEN||!v.password||String(v.password).length<10)return json({message:'ไม่สามารถดำเนินการตั้งค่าได้'},403);const salt=crypto.randomUUID().replaceAll('-','');const hash=await passwordHash(String(v.password),salt);await env.DB.prepare('INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)').bind('admin-001','ADMIN0064982','ผู้ดูแลระบบสูงสุด',salt+'$'+hash,'super_admin').run();return json({ok:true,message:'ตั้งค่าผู้ดูแลระบบเรียบร้อยแล้ว'})}if(request.method==='OPTIONS')return new Response(null,{status:204});if(url.pathname==='/api/branding/config'&&request.method==='GET'){
+},async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}if(url.pathname==='/setup'&&request.method==='GET')return new Response("<!doctype html><html lang='th'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>ตั้งค่าผู้ดูแลระบบ</title><style>body{font-family:Arial,sans-serif;background:#fcf6f8;display:grid;place-items:center;min-height:100vh;margin:0}.box{background:white;padding:30px;border-radius:20px;max-width:420px;width:90%;box-shadow:0 10px 40px #5002}input,button{width:100%;padding:13px;margin:9px 0;border:1px solid #ddd;border-radius:10px;box-sizing:border-box}button{background:#760d35;color:white;border:0}</style><form class='box' id='f'><h2>ตั้งค่าผู้ดูแลระบบครั้งแรก</h2><p>กำหนดรหัสผ่านสำหรับบัญชีผู้ดูแลระบบสูงสุด</p><input id='token' placeholder='รหัสตั้งค่าเริ่มต้น' required><input id='password' type='password' minlength='10' placeholder='กำหนดรหัสผ่านอย่างน้อย 10 ตัวอักษร' required><button>บันทึกและเปิดใช้งาน</button><p id='message'></p></form><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/bootstrap',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const d=await r.json();document.getElementById('message').textContent=d.message||'เกิดข้อผิดพลาด';if(r.ok)setTimeout(()=>location.href='/',1200)}</script></html>",{headers:{'content-type':'text/html; charset=utf-8'}});if(url.pathname==='/api/google-chat/events')return await handleGoogleChatAddonEvent(request);if(url.pathname.startsWith('/api/')){if(url.pathname==='/api/bootstrap'&&request.method==='POST'){const count=await env.DB.prepare('SELECT COUNT(*) n FROM users').first();if(count.n>0)return json({message:'ระบบได้รับการตั้งค่าแล้ว'},409);const v=await request.json();if(!env.BOOTSTRAP_TOKEN||v.token!==env.BOOTSTRAP_TOKEN||!v.password||String(v.password).length<10)return json({message:'ไม่สามารถดำเนินการตั้งค่าได้'},403);const salt=crypto.randomUUID().replaceAll('-','');const hash=await passwordHash(String(v.password),salt);await env.DB.prepare('INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)').bind('admin-001','ADMIN0064982','ผู้ดูแลระบบสูงสุด',salt+'$'+hash,'super_admin').run();return json({ok:true,message:'ตั้งค่าผู้ดูแลระบบเรียบร้อยแล้ว'})}if(request.method==='OPTIONS')return new Response(null,{status:204});if(url.pathname==='/api/branding/config'&&request.method==='GET'){
  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('logo_scale','login_logo_scale')").all();
  const config=Object.fromEntries((rows.results||[]).map(row=>[row.key,Number(row.value)]));
  return json({logo_scale:Number(config.logo_scale||150),login_logo_scale:Number(config.login_logo_scale||100)});
