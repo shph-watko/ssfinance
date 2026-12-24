@@ -699,6 +699,24 @@ function archiveActionLabel(value){
  const labels={login:'เข้าสู่ระบบ',logout:'ออกจากระบบ',create:'สร้างข้อมูลใหม่',update:'แก้ไขข้อมูล',update_role:'เปลี่ยนระดับสิทธิ์บัญชีผู้ใช้',delete:'ลบข้อมูล',delete_access:'ปิดบัญชีผู้ใช้',approve:'อนุมัติรายการ',reject:'ไม่อนุมัติรายการ',migration:'ปรับปรุงระบบ',publish:'เผยแพร่ข้อมูล',archive:'สำรองข้อมูลย้อนหลัง',restore:'กู้คืนข้อมูลย้อนหลัง',upload:'อัปโหลดเอกสาร',download:'ดาวน์โหลดเอกสาร',auto_create:'ระบบสร้างรายการอัตโนมัติ',password_reset:'รีเซ็ตรหัสผ่านสมาชิก',pay:'บันทึกการโอนเงินจริง',import:'นำเข้าข้อมูล',review:'ตรวจสอบรายการ',submit:'ส่งหลักฐานการชำระเงิน',approved:'ยืนยันการชำระเงิน'};
  return labels[String(value||'').toLowerCase()]||String(value||'ดำเนินการ').replace(/_/g,' ');
 }
+function archiveAuditActionLabel(item){
+ const action=String(item.action||'').toLowerCase(),entity=String(item.entity||'').toLowerCase();
+ if(action==='update_role')return 'เปลี่ยนระดับสิทธิ์บัญชีผู้ใช้';
+ if(action==='password_reset')return 'เปลี่ยนรหัสผ่านสมาชิก';
+ if(action==='delete_access')return 'ปิดบัญชีผู้ใช้';
+ if(entity==='financial_year'&&action==='publish')return 'เผยแพร่ปีการเงิน';
+ if(entity==='financial_year'&&action==='update')return 'เปลี่ยนปีการเงิน';
+ if(entity==='user'&&action==='create')return 'เพิ่มบัญชีผู้ใช้';
+ if(entity==='reimbursement'&&action==='create')return 'ส่งคำขอเบิกจ่าย';
+ if(entity==='reimbursement'&&action==='approve')return 'อนุมัติคำขอเบิกจ่าย';
+ if(entity==='reimbursement'&&action==='reject')return 'ไม่อนุมัติคำขอเบิกจ่าย';
+ if(entity==='reimbursement'&&action==='pay')return 'บันทึกการโอนเงินเบิกจ่าย';
+ if(entity==='contribution_period'&&action==='create')return 'สร้างรอบเงินสมทบ';
+ if(entity==='contribution_payment'&&action==='submit')return 'ส่งหลักฐานเงินสมทบ';
+ if(entity==='contribution_payment'&&action==='approved')return 'ยืนยันการชำระเงินสมทบ';
+ if(entity==='announcement'&&action==='publish')return 'เผยแพร่ประกาศ';
+ return archiveActionLabel(action);
+}
 function archiveEntityLabel(value){
  const labels={session:'การเข้าใช้งาน',branding:'ตราสัญลักษณ์และรูปแบบระบบ',settings:'การตั้งค่าระบบ',user:'บัญชีผู้ใช้',member:'สมาชิก',bank_account:'บัญชีธนาคาร',transaction:'รายการรับ–จ่าย',project:'โครงการและกิจกรรม',document:'เอกสาร',financial_year:'ปีการเงิน',system:'ระบบ',reimbursement:'คำขอเบิกจ่าย',reimbursement_approval:'การอนุมัติคำขอเบิก',contribution_payment:'การชำระเงินสมทบ',contribution_period:'รอบเงินสมทบ'};
  return labels[String(value||'').toLowerCase()]||String(value||'ข้อมูลทั่วไป').replace(/_/g,' ');
@@ -848,7 +866,7 @@ async function renderSettings(){
     reimbursements:{heads:['ผู้ขอเบิก','วัตถุประสงค์','วันที่ขอ','จำนวนเงิน','สถานะคำขอ','หลักฐาน'],cells:x=>[esc(archivePersonName(x.requester_id,users)),esc(x.purpose),esc(x.requested_date),money(x.amount),esc(archiveStatusLabel('reimbursements',x.status)),(x.proof_key?'<a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'">เอกสารคำขอ 1</a>':'')+(x.extra_request_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&attachment_id='+encodeURIComponent(file.id)+'">เอกสารคำขอ '+(index+(x.proof_key?2:1))+'</a>').join('')+(x.payment_proof_key?' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment">หลักฐานโอน 1</a>':'')+(x.extra_payment_proofs||[]).map((file,index)=>' · <a target="_blank" rel="noopener" href="/api/financial-years/archive-file?year='+year+'&resource=reimbursements&id='+encodeURIComponent(x.id)+'&kind=payment&attachment_id='+encodeURIComponent(file.id)+'">หลักฐานโอน '+(index+(x.payment_proof_key?2:1))+'</a>').join('')||'—']},
     bank_accounts:{heads:['ธนาคาร','ชื่อบัญชี','เลขที่บัญชี','ชื่อแหล่งเงิน','ผู้รับผิดชอบการโอน','ยอดเงินตั้งต้น'],cells:x=>[esc(x.bank_name),esc(x.account_name),esc(x.account_number),esc(x.purpose),esc(archiveRoleLabel(x.transfer_role)),money(x.opening_balance)]},
     reimbursement_approvals:{heads:['เลขที่คำขอ','ผู้ดำเนินการ','ขั้นตอนอนุมัติ','ผลการดำเนินการ','วันและเวลา'],cells:x=>[esc(x.request_id),esc(archivePersonName(x.actor_id,users)),esc(archiveStageLabel(x.stage)),esc(archiveTypeLabel(x.decision)),esc(x.created_at)]},
-    audit:{heads:['ผู้ดำเนินการ','ทำอะไร','เกี่ยวกับข้อมูล','รายละเอียดที่เกิดขึ้น','วันและเวลา'],cells:x=>[esc(archivePersonName(x.user_id,users)),esc(archiveActionLabel(x.action)),esc(archiveEntityLabel(x.entity)),esc(archiveAuditDetails(x,users,accounts)),esc(formatThaiTimestamp(x.created_at))]},
+    audit:{heads:['ผู้ดำเนินการ','ทำอะไร','เกี่ยวกับข้อมูล','รายละเอียดที่เกิดขึ้น','วันและเวลา'],cells:x=>[esc(archivePersonName(x.user_id,users)),esc(archiveAuditActionLabel(x)),esc(archiveEntityLabel(x.entity)),esc(archiveAuditDetails(x,users,accounts)),esc(formatThaiTimestamp(x.created_at))]},
     users:{heads:['ชื่อผู้ใช้','ชื่อที่แสดง','รหัสสมาชิก','ตำแหน่ง/สิทธิ์','สถานะบัญชี'],cells:x=>[esc(x.username),esc(x.display_name),esc(x.student_id||'-'),esc(archiveRoleLabel(x.role)),x.active?'ใช้งานอยู่':'ปิดใช้งาน']}
    };;
    const cfg=configs[resource],rows=items.map(x=>'<tr>'+cfg.cells(x).map(v=>'<td>'+v+'</td>').join('')+'</tr>');
