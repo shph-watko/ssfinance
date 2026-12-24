@@ -1083,7 +1083,10 @@ if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
  if(v.balance!==undefined){
   const target=Math.round(Number(v.balance)*100);
   if(!Number.isSafeInteger(target))return json({message:'ยอดคงเหลือไม่ถูกต้อง'},400);
-  const net=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) net FROM transactions WHERE account_id=?").bind(id).first();
+  const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543)));
+  const safeYear=Number.isInteger(activeYear)&&activeYear>=2400&&activeYear<=2700?activeYear:new Date().getFullYear()+543;
+  const end=String(safeYear-543+1)+'-01-01';
+  const net=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) net FROM transactions WHERE account_id=? AND transaction_date<?").bind(id,end).first();
   opening=target-Number(net?.net||0);
   if(!Number.isSafeInteger(opening))return json({message:'ยอดคงเหลือเกินขอบเขตที่รองรับ'},400);
  }
