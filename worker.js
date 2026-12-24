@@ -2098,10 +2098,10 @@ if(url.pathname==='/api/google-chat/test'&&request.method==='POST'){
    sent.push('การ์ดธุรกรรม (Cards V2)');
   }catch(error){errors.push('Cards V2: '+String(error?.message||error))}
  }else if(config.serviceAccountError){errors.push(config.serviceAccountError)}
- if(!config.webhookUrl&&!config.serviceAccount&&!config.serviceAccountError)return json({ok:false,message:'ยังไม่ได้กำหนด GOOGLE_CHAT_WEBHOOK_URL หรือ GOOGLE_CHAT_SERVICE_ACCOUNT_JSON ใน Cloudflare Runtime Secrets'},400);
+ if(!config.webhookUrl&&!config.serviceAccount&&!config.serviceAccountError)errors.push('ยังไม่ได้กำหนด GOOGLE_CHAT_WEBHOOK_URL หรือ GOOGLE_CHAT_SERVICE_ACCOUNT_JSON ใน Cloudflare Runtime Secrets');
  if(config.serviceAccount&&!config.spaceName)errors.push('ยังไม่ได้กำหนด GOOGLE_CHAT_SPACE_NAME ใน Cloudflare Runtime Variables');
- if(!sent.length)return json({ok:false,sent,errors},502);
- return json({ok:errors.length===0,sent,errors});
+ if(!sent.length&&!errors.length)errors.push('ไม่พบช่องทาง Google Chat ที่พร้อมทดสอบ');
+ return json({ok:sent.length>0&&errors.length===0,sent,errors});
 }
 if(url.pathname==='/api/settings'&&request.method==='GET'){if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดูการตั้งค่าระบบ'},403);
  const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key NOT LIKE 'google_chat_%'").all();return json({settings:Object.fromEntries((rows.results||[]).map(x=>[x.key,x.value]))});
