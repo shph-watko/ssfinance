@@ -1106,13 +1106,16 @@ if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','bank_account',id,JSON.stringify({before:old,after:{bank_name:bank,account_name:name,account_number:number,purpose,transfer_role:transferRole,color,opening_balance:opening,balance:v.balance??null}})).run();
  return json({ok:true});
 }
-if(url.pathname==='/api/transactions'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูรายการการเงินทั้งหมด'},403);const rows=await env.DB.prepare('SELECT t.*,a.bank_name FROM transactions t JOIN bank_accounts a ON a.id=t.account_id ORDER BY t.transaction_date DESC,t.created_at DESC LIMIT 200').all();return json({items:rows.results||[]})}
+if(url.pathname==='/api/transactions'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูรายการการเงินทั้งหมด'},403);const rows=await env.DB.prepare("SELECT t.*,a.bank_name,COALESCE((SELECT json_group_array(json_object('id',fa.id,'name',fa.file_name)) FROM file_attachments fa WHERE fa.entity_type='transaction' AND fa.entity_id=t.id AND fa.field='proof'),'[]') extra_proofs FROM transactions t JOIN bank_accounts a ON a.id=t.account_id ORDER BY t.transaction_date DESC,t.created_at DESC LIMIT 200").all();return json({items:rows.results||[]})}
 if(url.pathname==='/api/summary'){if(['member','vice_president'].includes(u.role))return json({balance:0,income:0,expense:0,contributions:0,monthlyIncome:Array(12).fill(0),monthlyExpense:Array(12).fill(0)});const now=new Date(),activeYear=Number(await yearSetting(env,'current_financial_year',String(now.getFullYear()+543)))-543,month=String(activeYear)+'-'+String(now.getMonth()+1).padStart(2,'0');const r=await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) net,COALESCE(SUM(CASE WHEN type='income' AND substr(transaction_date,1,7)=? THEN amount ELSE 0 END),0) income,COALESCE(SUM(CASE WHEN type='expense' AND substr(transaction_date,1,7)=? THEN amount ELSE 0 END),0) expense,COALESCE(SUM(CASE WHEN type='contribution' AND substr(transaction_date,1,7)=? THEN amount ELSE 0 END),0) contributions FROM transactions").bind(month,month,month).first();const opening=await env.DB.prepare('SELECT COALESCE(SUM(opening_balance),0) v FROM bank_accounts WHERE active=1').first();const monthly=await env.DB.prepare("SELECT substr(transaction_date,6,2) m,SUM(CASE WHEN type='income' THEN amount ELSE 0 END) i,SUM(CASE WHEN type='expense' THEN amount ELSE 0 END) e FROM transactions WHERE substr(transaction_date,1,4)=? GROUP BY m").bind(String(activeYear)).all();const mi=Array(12).fill(0),me=Array(12).fill(0);for(const x of monthly.results||[]){mi[Number(x.m)-1]=x.i/100;me[Number(x.m)-1]=x.e/100}return json({balance:(r.net||0)+(opening.v||0),income:r.income,expense:r.expense,contributions:r.contributions,monthlyIncome:mi,monthlyExpense:me})}
 
 if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบรายการการเงินได้'},403);
  const v=await request.json(),id=String(v.id||''),row=await env.DB.prepare('SELECT id,type,description,proof_key FROM transactions WHERE id=?').bind(id).first();
  if(!row)return json({message:'ไม่พบรายการทางการเงิน'},404);
+ const txAttachments=await env.DB.prepare("SELECT id,object_key FROM file_attachments WHERE entity_type='transaction' AND entity_id=?").bind(id).all();
+ for(const attachment of txAttachments.results||[])try{await env.FILES.delete(attachment.object_key)}catch(_){}
+ await env.DB.prepare("DELETE FROM file_attachments WHERE entity_type='transaction' AND entity_id=?").bind(id).run();
  if(row.type==='contribution'&&String(row.description||'').startsWith('เงินสมทบสาขา ')){
   const paymentId=String(row.description).slice('เงินสมทบสาขา '.length),payment=await env.DB.prepare('SELECT id,proof_key FROM contribution_payments WHERE id=?').bind(paymentId).first();
   if(payment?.proof_key&&payment.proof_key!==row.proof_key)try{await env.FILES.delete(payment.proof_key)}catch(_){}
@@ -1140,22 +1143,34 @@ if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
 }
 if(url.pathname==='/api/transactions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดำเนินการ'},403);
- const isForm=(request.headers.get('content-type')||'').includes('multipart/form-data'),form=isForm?await request.formData():null,v=isForm?Object.fromEntries(form.entries()):await request.json(),amount=Math.round(Number(v.amount)*100),file=isForm?form.get('proof'):null;
+ const isForm=(request.headers.get('content-type')||'').includes('multipart/form-data'),form=isForm?await request.formData():null,v=isForm?Object.fromEntries([...form.entries()].filter(([key])=>key!=='proof')):await request.json(),amount=Math.round(Number(v.amount)*100);
+ const files=isForm?form.getAll('proof').filter(file=>file&&typeof file.stream==='function'&&file.size>0):[];
  if(!['income','expense'].includes(v.type)||!v.account_id||!v.category||!v.description||!v.transaction_date||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลที่กรอก'},400);
- if(file&&typeof file.stream==='function'&&(file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type)))return json({message:'หลักฐานต้องเป็น JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
+ if(files.length>10||files.some(file=>file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))||files.reduce((sum,file)=>sum+file.size,0)>40*1024*1024)return json({message:'แนบหลักฐานได้สูงสุด 10 ไฟล์ ไฟล์ละไม่เกิน 10 MB รวมไม่เกิน 40 MB และต้องเป็น JPG, PNG หรือ PDF'},400);
  const account=await env.DB.prepare('SELECT id FROM bank_accounts WHERE id=? AND active=1').bind(v.account_id).first();if(!account)return json({message:'ไม่พบบัญชีธนาคาร'},400);
- const id=crypto.randomUUID();let proofKey=null;
- if(file&&typeof file.stream==='function'){const ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf';proofKey='transactions/'+new Date().getFullYear()+'/'+id+'.'+ext;await env.FILES.put(proofKey,file.stream(),{httpMetadata:{contentType:file.type}})}
- await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key,project_id) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,v.type,v.account_id,amount,String(v.category).trim(),String(v.description).trim(),v.transaction_date,u.id,proofKey,v.project_id||null).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','transaction',id,JSON.stringify({type:v.type,amount,account_id:v.account_id,proof:!!proofKey})).run();
- return json({ok:true,id});
+ const id=crypto.randomUUID(),uploaded=[],statements=[];let proofKey=null;
+ try{
+  for(let index=0;index<files.length;index++){
+   const file=files[index],ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='transactions/'+new Date().getFullYear()+'/'+id+'/'+(index+1)+'.'+ext;
+   await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});uploaded.push(key);
+   if(index===0)proofKey=key;
+   else statements.push(env.DB.prepare('INSERT INTO file_attachments(id,entity_type,entity_id,field,object_key,file_name,content_type,size) VALUES(?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'transaction',id,'proof',key,String(file.name||'หลักฐาน').slice(0,180),file.type,file.size));
+  }
+  statements.unshift(env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key,project_id) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,v.type,v.account_id,amount,String(v.category).trim(),String(v.description).trim(),v.transaction_date,u.id,proofKey,v.project_id||null));
+  statements.push(env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','transaction',id,JSON.stringify({type:v.type,amount,account_id:v.account_id,proof_count:files.length})));
+  await env.DB.batch(statements);
+  return json({ok:true,id,proof_count:files.length});
+ }catch(error){for(const key of uploaded)try{await env.FILES.delete(key)}catch(_){}throw error}
 }
 const transactionProof=url.pathname.match(/^\/api\/transactions\/proof\/([a-f0-9-]+)$/i);
 if(transactionProof&&request.method==='GET'){
  if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูหลักฐานนี้'},403);
- const row=await env.DB.prepare('SELECT proof_key FROM transactions WHERE id=?').bind(transactionProof[1]).first();if(!row?.proof_key)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
- const obj=await env.FILES.get(row.proof_key);if(!obj)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
- return new Response(obj.body,{headers:{'content-type':obj.httpMetadata?.contentType||'application/octet-stream','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+ const attachmentId=url.searchParams.get('attachment_id'),row=await env.DB.prepare('SELECT proof_key FROM transactions WHERE id=?').bind(transactionProof[1]).first();if(!row)return json({message:'ไม่พบรายการ'},404);
+ let key=row.proof_key,contentType=null,fileName='หลักฐาน';
+ if(attachmentId){const attachment=await env.DB.prepare("SELECT object_key,content_type,file_name FROM file_attachments WHERE id=? AND entity_type='transaction' AND entity_id=? AND field='proof'").bind(attachmentId,transactionProof[1]).first();if(!attachment)return json({message:'ไม่พบไฟล์หลักฐาน'},404);key=attachment.object_key;contentType=attachment.content_type;fileName=attachment.file_name}
+ if(!key)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
+ const obj=await env.FILES.get(key);if(!obj)return json({message:'ไม่พบไฟล์หลักฐาน'},404);
+ return new Response(obj.body,{headers:{'content-type':contentType||obj.httpMetadata?.contentType||'application/octet-stream','content-disposition':"inline; filename*=UTF-8''"+encodeURIComponent(fileName),'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 }
 if(url.pathname==='/api/members/template.csv'&&request.method==='GET'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดาวน์โหลดไฟล์ตัวอย่าง'},403);
