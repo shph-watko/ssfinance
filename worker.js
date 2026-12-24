@@ -559,13 +559,15 @@ function auditValueLabel(key,value){
 }
 function formatAuditTimestamp(value){
  if(!value)return '-';
- const raw=String(value),normalized=/Z|[+-]\\d\\d:\\d\\d$/.test(raw)?raw:raw.replace(' ','T')+'Z',date=new Date(normalized);
+ const raw=String(value),normalized=/Z|[+-]\d\d:\d\d$/.test(raw)?raw:raw.replace(' ','T')+'Z',date=new Date(normalized);
  if(Number.isNaN(date.getTime()))return raw;
  return date.toLocaleString('th-TH',{timeZone:'Asia/Bangkok',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})+' น.';
 }
 function formatAuditDetails(item){
  const raw=item.details;
  if(raw===null||raw===undefined||raw===''){
+  if(item.entity==='contribution_period'&&item.action==='create')return 'สร้างรอบเงินสมทบใหม่แล้ว';
+  if(item.entity==='contribution_payment'&&item.action==='submit')return 'สมาชิกส่งหลักฐานการชำระเงินสมทบแล้ว';
   const emptyLabels={login:'เข้าสู่ระบบสำเร็จ',logout:'ออกจากระบบเรียบร้อยแล้ว',submit:'ส่งหลักฐานการชำระเงินแล้ว',create:'สร้างข้อมูลเรียบร้อยแล้ว',pay:'บันทึกการโอนเงินแล้ว',archive:'จัดเก็บข้อมูลย้อนหลังเรียบร้อยแล้ว',restore:'กู้คืนข้อมูลย้อนหลังเรียบร้อยแล้ว',password_reset:'เปลี่ยนรหัสผ่านสมาชิกแล้ว'};
   return emptyLabels[item.action]||'ไม่มีรายละเอียดเพิ่มเติม';
  }
@@ -593,6 +595,12 @@ function formatAuditDetails(item){
    if(data.year!==undefined)return 'เพิ่มปีการเงิน พ.ศ. '+data.year;
   }
   if(item.entity==='reimbursement'){
+   if(item.action==='pay'){
+    const amount=data.amount!==undefined?' จำนวนเงิน '+auditValueLabel('amount',data.amount):'';
+    const source=data.source_purpose?' จากแหล่งเงิน '+data.source_purpose:'';
+    const role=data.transfer_role?' โดย'+auditRoleLabel(data.transfer_role):'';
+    return 'บันทึกการโอนเงินตามคำขอเบิกจ่ายแล้ว'+amount+source+role;
+   }
    if(data.from!==undefined||data.to!==undefined){
     const state=data.to!==undefined?' เปลี่ยนสถานะเป็น '+auditStatusLabel(data.to):'';
     return 'ดำเนินการกับคำขอเบิกจ่าย'+state+(data.requester_role?' (ผู้ขออยู่ในตำแหน่ง'+auditRoleLabel(data.requester_role)+')':'');
