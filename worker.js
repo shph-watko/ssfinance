@@ -1267,15 +1267,45 @@ function isoAddDays(value,days){
  const date=new Date(String(value).slice(0,10)+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+days);
  return date.toISOString().slice(0,10);
 }
+function dbUtcToBangkokDate(value){
+ if(!value)return '';
+ const raw=String(value);
+ const date=new Date(/[zZ]|[+-]\\d{2}:?\\d{2}$/.test(raw)?raw:raw.replace(' ','T')+'Z');
+ if(Number.isNaN(date.getTime()))return raw.slice(0,10);
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+ const get=type=>parts.find(part=>part.type===type)?.value||'';
+ return get('year')+'-'+get('month')+'-'+get('day');
+}
 function contributionDebt(period,payments,asOf=isoBangkokDay()){
  const list=(payments||[]).filter(payment=>payment.period_id===period.id);
  const approvedRows=list.filter(payment=>payment.status==='approved');
+ const pendingRows=list.filter(payment=>payment.status==='pending');
  const approved=approvedRows.reduce((sum,payment)=>sum+Number(payment.amount||0),0);
- const pendingTotal=list.filter(payment=>payment.status==='pending').reduce((sum,payment)=>sum+Number(payment.amount||0),0);
+ const pendingTotal=pendingRows.reduce((sum,payment)=>sum+Number(payment.amount||0),0);
  const settledRows=approvedRows.filter(payment=>payment.settled_at).sort((a,b)=>String(a.settled_at).localeCompare(String(b.settled_at)));
  const settledAt=settledRows.length?settledRows[settledRows.length-1].settled_at:null;
  const cutoff=settledAt?String(settledAt).slice(0,10):asOf;
- const lateDays=isoDayDiff(String(period.due_at||'').slice(0,10),cutoff);
+ const dueDate=String(period.due_at||'').slice(0,10);
+ const calendarLateDays=isoDayDiff(dueDate,cutoff);
+ const intervals=[];
+ for(const payment of list){
+  const submittedDate=dbUtcToBangkokDate(payment.submitted_at);
+  if(!submittedDate)continue;
+  const reviewedDate=payment.status==='pending'?cutoff:(payment.reviewed_at?String(payment.reviewed_at).slice(0,10):'');
+  if(!reviewedDate)continue;
+  const start=submittedDate>dueDate?submittedDate:dueDate;
+  const end=reviewedDate<cutoff?reviewedDate:cutoff;
+  if(end>start)intervals.push({start,end});
+ }
+ intervals.sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
+ let pausedDays=0,activeInterval=null;
+ for(const interval of intervals){
+  if(!activeInterval){activeInterval={...interval};continue}
+  if(interval.start<=activeInterval.end){if(interval.end>activeInterval.end)activeInterval.end=interval.end}
+  else{pausedDays+=isoDayDiff(activeInterval.start,activeInterval.end);activeInterval={...interval}}
+ }
+ if(activeInterval)pausedDays+=isoDayDiff(activeInterval.start,activeInterval.end);
+ const lateDays=Math.max(0,calendarLateDays-pausedDays);
  const accruedFee=lateDays*Number(period.late_fee_per_day||0);
  const principal=Math.max(0,Number(period.amount||0));
  const principalPaid=Math.min(principal,approved);
@@ -1283,7 +1313,7 @@ function contributionDebt(period,payments,asOf=isoBangkokDay()){
  const feePaid=Math.max(0,approved-principal);
  const feeDue=Math.max(0,accruedFee-feePaid);
  const totalDue=principalDue+feeDue;
- return {approved,pending:pendingTotal,principalDue,accruedFee,feePaid,feeDue,totalDue,lateDays,settledAt,settled:!!settledAt};
+ return {approved,pending:pendingTotal,pendingReview:pendingRows.length>0,principalDue,accruedFee,feePaid,feeDue,totalDue,lateDays,settledAt,settled:!!settledAt};
 }
 async function ensureContributionSettledAt(env,period,userId,payments,asOf=isoBangkokDay()){
  const debt=contributionDebt(period,payments,asOf);
@@ -1644,18 +1674,19 @@ function contributionReminderMessage(reminderDate,slot,people){
 }
 async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=null){
  const [usersResult,periodsResult,paymentsResult]=await Promise.all([
-  env.DB.prepare("SELECT id,display_name,username,role FROM users WHERE active=1 AND role<>'super_admin' "+(targetUserId?'AND id=? ':'')+"ORDER BY display_name").bind(...(targetUserId?[targetUserId]:[])).all(),
+  env.DB.prepare("SELECT id,display_name,username,role,created_at FROM users WHERE active=1 AND role<>'super_admin' "+(targetUserId?'AND id=? ':'')+"ORDER BY display_name").bind(...(targetUserId?[targetUserId]:[])).all(),
   env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start').all(),
   env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments ORDER BY reviewed_at,submitted_at').all()
  ]);
  const users=usersResult.results||[],periods=periodsResult.results||[],payments=paymentsResult.results||[],people=[];
  for(const user of users){
-  const entries=[];
+  const memberSince=dbUtcToBangkokDate(user.created_at),entries=[];
   for(const period of periods){
+   if(memberSince&&String(period.week_start)<memberSince)continue;
    const list=payments.filter(payment=>payment.user_id===user.id&&payment.period_id===period.id);
    const debt=await ensureContributionSettledAt(env,period,user.id,list,asOf);
    if(debt.totalDue>0){
-    entries.push({period_id:period.id,title:period.title,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
+    entries.push({period_id:period.id,title:period.title,week_start:period.week_start,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,pending_review:debt.pendingReview,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
    }
   }
   if(entries.length){
@@ -2122,7 +2153,7 @@ if(url.pathname==='/api/members/import'&&request.method==='POST'){
 }
 if(url.pathname==='/api/members'&&request.method==='GET'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูข้อมูลสมาชิก'},403);
- const rows=await env.DB.prepare('SELECT id,username,student_id,display_name,role,active,created_at FROM users ORDER BY role,display_name').all();
+ const rows=await env.DB.prepare('SELECT id,username,student_id,display_name,role,active,created_at FROM users WHERE active=1 ORDER BY role,display_name').all();
  return json({items:rows.results||[]});
 }if(url.pathname==='/api/members'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบบัญชีได้'},403);
@@ -2180,23 +2211,27 @@ if(url.pathname==='/api/members/role'&&request.method==='POST'){
 }
 if(url.pathname==='/api/contributions'&&request.method==='GET'){
  const admin=['super_admin','treasurer'].includes(u.role),today=isoBangkokDay();
- const [periodRows,paymentRows,configRows]=await Promise.all([
+ const [periodRows,paymentRows,configRows,memberCreatedRow]=await Promise.all([
   env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start DESC').all(),
-  admin?env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
-  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all()
+  admin?env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
+  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all(),
+  env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first()
  ]);
+ const memberSince=dbUtcToBangkokDate(memberCreatedRow?.created_at);
+ const visiblePeriodRows=(periodRows.results||[]).filter(period=>admin||!memberSince||String(period.week_start)>=memberSince);
+ const visiblePayments=(paymentRows.results||[]).filter(payment=>admin||!memberSince||String(payment.period_week_start)>=memberSince);
  const periods=[];
- for(const period of periodRows.results||[]){
-  const mine=(paymentRows.results||[]).filter(payment=>payment.period_id===period.id&&payment.user_id===u.id);
+ for(const period of visiblePeriodRows){
+  const mine=visiblePayments.filter(payment=>payment.period_id===period.id&&payment.user_id===u.id);
   const debt=await ensureContributionSettledAt(env,period,u.id,mine,today);
-  periods.push({...period,my_paid:debt.approved,my_pending:debt.pending,my_due:debt.principalDue,late_fee:debt.feeDue,my_fee_paid:debt.feePaid,my_total_due:debt.totalDue,late_days:debt.lateDays,settled_at:debt.settledAt});
+  periods.push({...period,my_paid:debt.approved,my_pending:debt.pending,pending_review:debt.pendingReview,my_due:debt.principalDue,late_fee:debt.feeDue,my_fee_paid:debt.feePaid,my_total_due:debt.totalDue,late_days:debt.lateDays,settled_at:debt.settledAt});
  }
  let memberBalances=[];
  if(admin){
   const summary=await collectContributionDebts(env,today);
   memberBalances=summary.people.map(person=>({...person,username:person.username||''}));
  }
- return json({periods,payments:paymentRows.results||[],member_balances:memberBalances,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
+ return json({periods,payments:visiblePayments,member_balances:memberBalances,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
 }
 if(url.pathname==='/api/contributions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์กำหนดรอบเงินสมทบ'},403);
@@ -2230,6 +2265,7 @@ if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
  const form=await request.formData(),periodId=String(form.get('period_id')||''),amount=Math.round(Number(form.get('amount'))*100),file=form.get('proof');
  if(!periodId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบจำนวนเงินและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
+ if(u.role==='member'){const member=await env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first(),memberSince=dbUtcToBangkokDate(member?.created_at);if(memberSince&&String(period.week_start)<memberSince)return json({message:'สมาชิกต้องเริ่มชำระเงินสมทบตั้งแต่สัปดาห์ที่สมัครเข้าระบบเป็นต้นไป'},403)}
  const existing=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(periodId,u.id).all();
  const debt=await ensureContributionSettledAt(env,period,u.id,existing.results||[],isoBangkokDay()),payable=Math.max(0,debt.totalDue-debt.pending);
  if(amount>payable)return json({message:'จำนวนเงินเกินยอดที่ต้องชำระคงเหลือ รวมค่าปรับสะสม '+chatAmount(debt.feeDue)},400);
