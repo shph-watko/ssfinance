@@ -307,7 +307,7 @@ async function renderContributions(){
  const historyByMonth=new Map();
  for(const payment of payments){
   const weekStart=String(payment.period_week_start||payment.submitted_at||'').slice(0,10),monthKey=weekStart.slice(0,7);
-  if(!/^\\d{4}-\\d{2}$/.test(monthKey))continue;
+  if(monthKey.length!==7||Number.isNaN(Date.parse(monthKey+'-01T00:00:00Z')))continue;
   const weekNo=Math.min(5,Math.max(1,Math.ceil(Number(weekStart.slice(8,10))/7)));
   if(!historyByMonth.has(monthKey))historyByMonth.set(monthKey,new Map());
   const monthWeeks=historyByMonth.get(monthKey);if(!monthWeeks.has(weekNo))monthWeeks.set(weekNo,[]);
@@ -1304,7 +1304,7 @@ function isoAddDays(value,days){
 function dbUtcToBangkokDate(value){
  if(!value)return '';
  const raw=String(value);
- const date=new Date(/[zZ]|[+-]\\d{2}:?\\d{2}$/.test(raw)?raw:raw.replace(' ','T')+'Z');
+ const date=new Date(/[zZ]|[+-][0-9]{2}:?[0-9]{2}$/.test(raw)?raw:raw.replace(' ','T')+'Z');
  if(Number.isNaN(date.getTime()))return raw.slice(0,10);
  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
  const get=type=>parts.find(part=>part.type===type)?.value||'';
