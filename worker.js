@@ -306,9 +306,9 @@ async function renderContributions(){
  const payRows=payments.map(p=>'<tr><td>'+esc(p.member_name||'ฉัน')+'</td><td>'+esc(p.period_title)+'</td><td><span class="money-positive">'+money(p.amount)+'</span></td><td>'+esc(statusLabel[p.status]||p.status)+'</td><td>'+esc(p.submitted_at||'-')+'</td><td>'+esc(p.reviewed_at||'-')+'</td><td>'+(p.proof_key?'<a href="/api/contributions/proof/'+encodeURIComponent(p.id)+'" target="_blank" rel="noopener">ดูหลักฐาน</a>':'—')+'</td><td>'+(p.status==='pending'&&isReviewer?'<button class="action" data-pay="'+esc(p.id)+'" data-decision="approved">ยืนยันชำระ</button> <button class="action danger" data-pay="'+esc(p.id)+'" data-decision="rejected">ไม่อนุมัติ</button>':'')+(window.ssUser.role==='super_admin'?'<button class="action danger" data-contribution-delete="'+esc(p.id)+'">ลบประวัติ</button>':'—')+'</td></tr>');
  const historyByMonth=new Map();
  for(const payment of payments){
-  const weekStart=String(payment.period_week_start||payment.submitted_at||'').slice(0,10),monthKey=weekStart.slice(0,7);
+  const weekDate=String(payment.period_due_at||payment.submitted_at||'').slice(0,10),monthKey=weekDate.slice(0,7);
   if(monthKey.length!==7||Number.isNaN(Date.parse(monthKey+'-01T00:00:00Z')))continue;
-  const weekNo=Math.min(5,Math.max(1,Math.ceil(Number(weekStart.slice(8,10))/7)));
+  const weekNo=Math.min(5,Math.max(1,Math.ceil(Number(weekDate.slice(8,10))/7)));
   if(!historyByMonth.has(monthKey))historyByMonth.set(monthKey,new Map());
   const monthWeeks=historyByMonth.get(monthKey);if(!monthWeeks.has(weekNo))monthWeeks.set(weekNo,[]);
   monthWeeks.get(weekNo).push(payment);
@@ -2248,7 +2248,7 @@ if(url.pathname==='/api/contributions'&&request.method==='GET'){
  const admin=['super_admin','treasurer'].includes(u.role),today=isoBangkokDay();
  const [periodRows,paymentRows,configRows,memberCreatedRow]=await Promise.all([
   env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start DESC').all(),
-  admin?env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
+  admin?env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,p.due_at period_due_at,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,p.due_at period_due_at,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
   env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all(),
   env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first()
  ]);
