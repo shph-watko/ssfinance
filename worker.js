@@ -128,7 +128,7 @@ function bindMultiFileQueue(input,options={}){
  panel.style.cssText='margin:8px 0 12px;padding:10px 12px;border:1px solid #ead8e0;border-radius:12px;background:#fffafd;display:grid;gap:8px';
  panel.setAttribute('aria-live','polite');
  panel.setAttribute('aria-label','รายการไฟล์ที่เลือก');
- input.insertAdjacentElement('afterend',panel);
+ input.insertAdjacentElement('afterend',panel);input.required=false;
  const formatSize=bytes=>bytes>=1024*1024?(bytes/1024/1024).toFixed(2)+' MB':Math.max(1,Math.round(bytes/1024))+' KB';
  const render=()=>{
   panel.replaceChildren();
@@ -251,7 +251,7 @@ async function loadView(view){
  const area=document.getElementById('pageContent');if(!area)return;
  area.innerHTML='<div class="card empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลดข้อมูล</div>';
  try{
-  if(view==='dashboard'){area.innerHTML=window.ssDashboardContent||'';const s=await api('/summary');drawDashboardChart(s);if(window.ssUser&&window.ssUser.role==='member'){const a=document.getElementById('memberGoContributions'),b=document.getElementById('memberGoReimbursements'),p=document.getElementById('memberGoProjects');if(a)a.onclick=()=>loadView('contributions');if(b)b.onclick=()=>loadView('reimbursements');if(p)p.onclick=()=>loadView('projects')}return}
+  if(view==='dashboard'){area.innerHTML=window.ssDashboardContent||'';const s=await api('/summary');drawDashboardChart(s);if(window.ssUser&&window.ssUser.role==='member'){try{const [requestStatus,contributionStatus]=await Promise.all([api('/reimbursements'),api('/contributions')]);const reviewPanel=memberReviewStatusPanel(requestStatus.items||[],contributionStatus.payments||[]);if(reviewPanel)area.insertAdjacentHTML('afterbegin',reviewPanel)}catch(error){console.warn('Unable to load member review status',error)}const a=document.getElementById('memberGoContributions'),b=document.getElementById('memberGoReimbursements'),p=document.getElementById('memberGoProjects');if(a)a.onclick=()=>loadView('contributions');if(b)b.onclick=()=>loadView('reimbursements');if(p)p.onclick=()=>loadView('projects')}return}
   if(view==='finance')return await renderFinance();
   if(view==='contributions')return await renderContributions();
   if(view==='reimbursements')return await renderReimbursements();
@@ -267,14 +267,29 @@ async function loadView(view){
  }catch(e){console.error('[SSFinance] loadView failed',view,e);page('ไม่สามารถเปิดหน้านี้ได้','เกิดข้อผิดพลาดในการโหลดข้อมูล','<div class="card empty"><div>'+esc(e?.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้')+'</div><button class="primary" id="retry" style="max-width:160px;margin:12px auto">ลองอีกครั้ง</button></div>');const r=document.getElementById('retry');if(r)r.onclick=function(){loadView(view)}}
 }
 function drawDashboardChart(s){const canvas=document.getElementById('flowChart');if(!canvas||!window.Chart)return;if(chart){chart.destroy();chart=null}chart=new Chart(canvas,{type:'bar',data:{labels:['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'],datasets:[{label:'รายรับ',data:s.monthlyIncome,backgroundColor:'#6fae88',borderRadius:5},{label:'รายจ่าย',data:s.monthlyExpense,backgroundColor:'#d95b7e',borderRadius:5}]},options:{responsive:true,plugins:{legend:{position:'top'}},scales:{y:{beginAtZero:true,suggestedMax:Math.max(1,...s.monthlyIncome,...s.monthlyExpense)}}}})}
+function memberReviewStatusPanel(reimbursements=[],contributions=[]){
+ const reviewerNames={pending_treasurer:'เหรัญญิก',pending_vice_president:'รองประธานสาขา',pending_president:'ประธานสาขา'};
+ const tasks=[];
+ for(const request of reimbursements||[]){
+  const status=String(request.status||'');
+  if(reviewerNames[status])tasks.push({title:'รอ'+reviewerNames[status]+'ตรวจสอบคำขอเบิก',detail:String(request.purpose||'คำขอเบิกจ่าย')+' · '+money(request.amount||0)});
+  else if(status==='approved_to_pay')tasks.push({title:'อนุมัติครบแล้ว · รอผู้รับผิดชอบโอนเงิน',detail:String(request.purpose||'คำขอเบิกจ่าย')+' · '+money(request.amount||0)});
+ }
+ for(const payment of contributions||[]){
+  if(payment.status==='pending')tasks.push({title:'รอเหรัญญิกตรวจสอบสลิปเงินสมทบ',detail:String(payment.period_title||'เงินสมทบรายสัปดาห์')+' · '+money(payment.amount||0)});
+ }
+ if(!tasks.length)return '';
+ return '<section class="card" style="border:2px solid #e7b7ca;background:#fff8fb;margin-bottom:16px"><h2 style="margin:0 0 12px;color:#760d35;font-size:1.35rem"><i class="fa-solid fa-hourglass-half"></i> สถานะรายการที่กำลังรอตรวจสอบ</h2>'+
+ tasks.map(task=>'<div style="padding:12px 14px;margin:8px 0;border-left:6px solid #b42355;border-radius:10px;background:#fff0f5"><div style="font-size:clamp(20px,3vw,28px);line-height:1.35;font-weight:850;color:#a20f49">'+esc(task.title)+'</div><div style="font-size:15px;color:#5f5660;margin-top:4px">'+esc(task.detail)+'</div></div>').join('')+'</section>';
+}
 async function renderFinance(){
  const data=await Promise.all([api('/accounts'),api('/transactions'),api('/projects')]);
  const accounts=data[0].items||[],tx=data[1].items||[],projects=data[2].items||[];
- const canWrite=['super_admin','treasurer'].includes(window.ssUser.role),canEditAccounts=window.ssUser.role==='super_admin';
+ const canWrite=['super_admin','treasurer'].includes(window.ssUser.role),canEditAccounts=window.ssUser.role==='super_admin',canManageBankDetails=['super_admin','treasurer'].includes(window.ssUser.role);
  const projectOptions='<option value="">ไม่ระบุโครงการ</option>'+projects.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');
  const opts=accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.bank_name+' — '+a.purpose)+'</option>').join('');
  const rows=tx.map(x=>{let links=[];if(x.proof_key)links.push('<a href="/api/transactions/proof/'+encodeURIComponent(x.id)+'" target="_blank" rel="noopener">ไฟล์ 1</a>');let extra=[];try{extra=JSON.parse(x.extra_proofs||'[]')}catch(_){}extra.forEach((file,index)=>links.push('<a href="/api/transactions/proof/'+encodeURIComponent(x.id)+'?attachment_id='+encodeURIComponent(file.id)+'" target="_blank" rel="noopener">ไฟล์ '+(index+2)+'</a>'));return '<tr><td>'+esc(x.transaction_date)+'</td><td>'+esc(x.description)+'</td><td>'+esc(x.category)+'</td><td>'+esc(x.type==='income'?'รายรับ':x.type==='expense'?'รายจ่าย':x.type)+'</td><td><span class="'+(x.type==='income'?'money-positive':x.type==='expense'?'money-negative':'money-neutral')+'">'+money(x.amount)+'</span></td><td>'+esc(x.bank_name)+'</td><td>'+ (links.join(' · ')||'—')+'</td><td>'+(canEditAccounts?'<button type="button" class="action danger" data-transaction-delete="'+esc(x.id)+'">ลบรายการ</button>':'—')+'</td></tr>'});
- const bankCards=accounts.map((a,index)=>'<div class="bank account-tone-'+(index%4)+'" style="border-left-color:'+esc(a.color||'#760d35')+'"><div><b>'+esc(a.bank_name)+'</b><small>'+esc(a.purpose)+'</small><small>ชื่อบัญชี: '+esc(a.account_name||'-')+'</small><small>เลขที่บัญชี: <strong>'+esc(a.account_number||'ยังไม่ได้ระบุ')+'</strong></small>'+(canEditAccounts?'<button type="button" class="action" data-account-edit="'+esc(a.id)+'" style="margin-top:8px">แก้ไขข้อมูลบัญชี</button> <button type="button" class="action" data-account-balance="'+esc(a.id)+'" style="margin-top:8px">ปรับยอดคงเหลือ</button>':'')+'</div><b class="account-balance '+(Number(a.balance)<0?'money-negative':'money-positive')+'">'+money(a.balance)+'</b></div>').join('');
+ const bankCards=accounts.map((a,index)=>'<div class="bank account-tone-'+(index%4)+'" style="border-left-color:'+esc(a.color||'#760d35')+'"><div><b>'+esc(a.bank_name)+'</b><small>'+esc(a.purpose)+'</small><small>ชื่อบัญชี: '+esc(a.account_name||'-')+'</small><small>เลขที่บัญชี: <strong>'+esc(a.account_number||'ยังไม่ได้ระบุ')+'</strong></small>'+(canManageBankDetails?'<button type="button" class="action" data-account-edit="'+esc(a.id)+'" style="margin-top:8px">แก้ไขข้อมูลบัญชี</button>':'')+(canEditAccounts?'<button type="button" class="action" data-account-balance="'+esc(a.id)+'" style="margin-top:8px">ปรับยอดคงเหลือ</button>':'')+'</div><b class="account-balance '+(Number(a.balance)<0?'money-negative':'money-positive')+'">'+money(a.balance)+'</b></div>').join('');
  page('การเงิน','ตรวจสอบยอดบัญชี บันทึกรายการ และจัดการข้อมูลบัญชีตามสิทธิ์',
  '<div class="grid-main"><section class="card" id="transactionEntryCard"><h3>บันทึกรายการการเงิน</h3><form id="txForm"><label>ประเภทรายการ</label><select class="field" name="type" required><option value="income">รายรับ</option><option value="expense">รายจ่าย</option></select><label>บัญชีธนาคาร</label><select class="field" name="account_id" required>'+opts+'</select><label>วันที่</label><input class="field" name="transaction_date" type="date" required value="'+new Date().toISOString().slice(0,10)+'"><label>หมวดหมู่</label><input class="field" name="category" required placeholder="เช่น ค่ากิจกรรม / ค่าวัสดุ"><label>รายละเอียด</label><input class="field" name="description" required placeholder="รายละเอียดรายการ"><label>โครงการ (ถ้ามี)</label><select class="field" name="project_id">'+projectOptions+'</select><label>จำนวนเงิน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" required><label>แนบหลักฐานทีละไฟล์ รายการจะแสดงด้านล่าง เพิ่มหรือลบได้ (ไม่บังคับ สูงสุด 10 ไฟล์ ไฟล์ละไม่เกิน 10 MB)</label><input class="field" name="proof" type="file" accept="image/jpeg,image/png,application/pdf"><button class="primary">บันทึกรายการ</button></form></section><section class="card"><h3>บัญชีธนาคารสาขา</h3>'+bankCards+(canEditAccounts?'<hr><h3>เพิ่มบัญชีธนาคาร</h3><form id="accountForm"><label>ธนาคาร</label><input class="field" name="bank_name" required placeholder="ชื่อธนาคาร"><label>ชื่อบัญชี</label><input class="field" name="account_name" required placeholder="ชื่อบัญชี"><label>เลขที่บัญชี</label><input class="field" name="account_number" inputmode="numeric" required pattern="[0-9-]{6,30}" placeholder="เลขที่บัญชี"><label>ชื่อแหล่งเงิน/วัตถุประสงค์</label><input class="field" name="purpose" required placeholder="เช่น เงินกองกลาง หรือ เงินกิจกรรม"><label>ผู้รับผิดชอบการโอนเงิน</label><select class="field" name="transfer_role"><option value="treasurer">เหรัญญิก</option><option value="vice_president">รองประธานสาขา</option></select><label>สีประจำบัญชี</label><input class="field" name="color" type="color" value="#3768b1"><label>ยอดเงินเริ่มต้น (บาท)</label><input class="field" name="opening_balance" type="number" min="0" step="0.01" value="0"><button class="primary">เพิ่มบัญชี</button></form>':'')+'</section></div><section class="card"><h3>รายการเคลื่อนไหวล่าสุด</h3>'+table(['วันที่','รายการ','หมวดหมู่','ประเภท','จำนวนเงิน','บัญชี','หลักฐาน','จัดการ'],rows)+'</section>');
  const txForm=document.getElementById('txForm');if(txForm){if(!canWrite)txForm.closest('.card').hidden=true;const queue=bindMultiFileQueue(txForm.querySelector('input[name="proof"]'),{allowedTypes:['image/jpeg','image/png','application/pdf']});txForm.onsubmit=async e=>{e.preventDefault();const fd=new FormData(txForm);if(queue)queue.appendTo(fd,'proof');try{const response=await fetch('/api/transactions',{method:'POST',body:fd});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถบันทึกรายการได้')}notify('บันทึกรายการเรียบร้อยแล้ว');await renderFinance()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}}}
@@ -287,13 +302,31 @@ async function renderContributions(){
  const d=await api('/contributions'),periods=d.periods||[],payments=d.payments||[],settings=d.settings||{},memberBalances=d.member_balances||[];
  const isReviewer=['super_admin','treasurer'].includes(window.ssUser.role),canCreate=['super_admin','treasurer'].includes(window.ssUser.role);
  const statusLabel={pending:'รอตรวจสอบ',approved:'ชำระเรียบร้อย',rejected:'ไม่อนุมัติ'};
- const pRows=periods.map(p=>'<tr><td>'+esc(p.title)+'</td><td>'+esc(p.week_start)+'</td><td>'+esc(p.due_at)+'</td><td>'+money(p.amount)+'</td><td><span class="money-positive">'+money(p.my_paid||0)+'</span></td><td><span class="money-negative">'+money(p.my_due||0)+'</span></td><td><span class="money-negative">'+money(p.late_fee||0)+'</span></td><td><span style="color:#b97717;font-weight:700">'+money(p.my_pending||0)+'</span></td><td><span class="money-negative">'+money(p.my_total_due||0)+'</span></td><td>'+(p.settled_at?'<span class="money-positive">ยืนยันครบแล้ว</span>':Number(p.my_total_due||0)>0?'คิดค่าปรับต่อเนื่อง':'—')+'</td></tr>');
+ const pRows=periods.map(p=>'<tr><td>'+esc(p.title)+'</td><td>'+esc(p.week_start)+'</td><td>'+esc(p.due_at)+'</td><td>'+money(p.amount)+'</td><td><span class="money-positive">'+money(p.my_paid||0)+'</span></td><td><span class="money-negative">'+money(p.my_due||0)+'</span></td><td><span class="money-negative">'+money(p.late_fee||0)+'</span></td><td><span style="color:#b97717;font-weight:700">'+money(p.my_pending||0)+'</span></td><td><strong style="color:#c62828;font-size:1.08rem">'+money(p.my_total_due||0)+'</strong></td><td>'+(p.settled_at?'<span class="money-positive">ยืนยันครบแล้ว</span>':p.pending_review?'<span style="color:#9a6700;font-weight:700">พักค่าปรับระหว่างตรวจสลิป</span>':Number(p.my_total_due||0)>0?'คิดค่าปรับต่อเนื่อง':'—')+'</td></tr>');
  const payRows=payments.map(p=>'<tr><td>'+esc(p.member_name||'ฉัน')+'</td><td>'+esc(p.period_title)+'</td><td><span class="money-positive">'+money(p.amount)+'</span></td><td>'+esc(statusLabel[p.status]||p.status)+'</td><td>'+esc(p.submitted_at||'-')+'</td><td>'+esc(p.reviewed_at||'-')+'</td><td>'+(p.proof_key?'<a href="/api/contributions/proof/'+encodeURIComponent(p.id)+'" target="_blank" rel="noopener">ดูหลักฐาน</a>':'—')+'</td><td>'+(p.status==='pending'&&isReviewer?'<button class="action" data-pay="'+esc(p.id)+'" data-decision="approved">ยืนยันชำระ</button> <button class="action danger" data-pay="'+esc(p.id)+'" data-decision="rejected">ไม่อนุมัติ</button>':'')+(window.ssUser.role==='super_admin'?'<button class="action danger" data-contribution-delete="'+esc(p.id)+'">ลบประวัติ</button>':'—')+'</td></tr>');
+ const historyByMonth=new Map();
+ for(const payment of payments){
+  const weekStart=String(payment.period_week_start||payment.submitted_at||'').slice(0,10),monthKey=weekStart.slice(0,7);
+  if(monthKey.length!==7||Number.isNaN(Date.parse(monthKey+'-01T00:00:00Z')))continue;
+  const weekNo=Math.min(5,Math.max(1,Math.ceil(Number(weekStart.slice(8,10))/7)));
+  if(!historyByMonth.has(monthKey))historyByMonth.set(monthKey,new Map());
+  const monthWeeks=historyByMonth.get(monthKey);if(!monthWeeks.has(weekNo))monthWeeks.set(weekNo,[]);
+  monthWeeks.get(weekNo).push(payment);
+ }
+ const monthHistoryHtml=[...historyByMonth.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([monthKey,weeks])=>{
+  const monthDate=new Date(monthKey+'-01T12:00:00Z'),monthLabel=monthDate.toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok',month:'long',year:'numeric'});
+  const weekHtml=[...weeks.entries()].sort((a,b)=>a[0]-b[0]).map(([weekNo,weekPayments])=>{
+   const rows=weekPayments.map(payment=>payRows[payments.indexOf(payment)]||'');
+   return '<details style="margin:8px 0;padding:10px;border:1px solid #eee1e7;border-radius:10px"><summary style="cursor:pointer;font-weight:700;color:#760d35">สัปดาห์ที่ '+weekNo+' ('+weekPayments.length+' รายการ)</summary>'+table(['สมาชิก','รอบเงินสมทบ','จำนวนเงิน','สถานะ','วันที่ส่ง','วันที่ตรวจสอบ','หลักฐาน','การดำเนินการ'],rows)+'</details>';
+  }).join('');
+  const count=[...weeks.values()].reduce((sum,items)=>sum+items.length,0);
+  return '<details open style="margin:12px 0;padding:12px;border:1px solid #ead8e0;border-radius:12px"><summary style="cursor:pointer;font-size:1.05rem;font-weight:800;color:#760d35">เดือน'+monthLabel+' ('+count+' รายการ)</summary>'+weekHtml+'</details>';
+ }).join('')||'<div class="empty">ยังไม่มีประวัติการส่งเงินสมทบ</div>';
  const nextMonday=nextDueAt(1,'23:59').slice(0,10),nextWednesdayDate=(()=>{const date=new Date(nextMonday+'T00:00:00');date.setDate(date.getDate()+2);return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0')})(),nextWednesday=nextWednesdayDate+'T'+String(settings.contribution_due_time||'23:59');
  const createForm=canCreate?'<section class="card"><h3>กำหนดรอบเงินสมทบประจำสัปดาห์</h3><p class="muted">เริ่มรอบทุกวันจันทร์ กำหนดชำระภายในวันพุธ และเริ่มคิดค่าปรับวันละ 5 บาทในวันพฤหัสบดี</p><form id="periodForm"><label>ชื่อรอบ</label><input class="field" name="title" required placeholder="เช่น เงินสมทบสัปดาห์วันที่ '+nextMonday+'"><label>วันที่เริ่มรอบ (วันจันทร์)</label><input class="field" type="date" name="week_start" required value="'+nextMonday+'" readonly><label>กำหนดชำระ (วันพุธ)</label><input class="field" type="datetime-local" name="due_at" required value="'+nextWednesday+'" readonly><label>ยอดเงินสมทบ (บาท)</label><input class="field" type="number" name="amount" min="0.01" step="0.01" required value="'+esc(settings.contribution_amount||'0')+'"><button class="primary">สร้างรอบเงินสมทบ</button></form></section>':'';
  const memberOpenPeriods=periods.filter(p=>Number(p.my_total_due||0)>0||Number(p.my_pending||0)>0);const payForm=memberOpenPeriods.length?'<section class="card"><h3>ส่งหลักฐานการชำระเงินสมทบ</h3><form id="payForm"><label>สัปดาห์ที่ชำระ</label><select class="field" name="period_id" required>'+memberOpenPeriods.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+' — '+esc(p.week_start)+'</option>').join('')+'</select><label>จำนวนเงินที่โอน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน (บาท)" required><label>แนบสลิปการโอน (JPG, PNG หรือ PDF ไม่เกิน 10 MB)</label><input class="field" type="file" name="proof" accept="image/jpeg,image/png,application/pdf" required><button class="primary">ส่งหลักฐานให้เหรัญญิกตรวจสอบ</button></form></section>':'<section class="card"><p class="muted">ไม่มีสัปดาห์ที่รอชำระหรือรอตรวจสอบในขณะนี้ หากชำระครบและได้รับการยืนยันแล้ว รอบสัปดาห์นั้นจะไม่แสดงในรายการเลือกชำระอีก</p></section>';
  const reminderCard=isReviewer?'<section class="card"><h3>ทวงเงินสมทบสมาชิก</h3><p class="muted">ระบบจะแจ้งเตือนอัตโนมัติทุกวันเวลา 09:00 น. และ 19:00 น. พร้อมยอดเงินต้นและค่าปรับสะสม</p><button type="button" class="action danger" id="remindAllMembers" '+(memberBalances.length?'':'disabled')+'>ทวงสมาชิกที่ยังค้างทั้งหมด ('+memberBalances.length+' คน)</button>'+table(['สมาชิก','เงินต้นค้าง','ค่าปรับสะสม','ยอดค้างรวม','รอตรวจสอบ','ดำเนินการ'],memberBalances.map(person=>'<tr><td>'+esc(person.name)+'</td><td><span class="money-negative">'+money(person.principal_due)+'</span></td><td><span class="money-negative">'+money(person.fee_due)+'</span></td><td><b class="money-negative">'+money(person.total_due)+'</b></td><td>'+money(person.pending||0)+'</td><td><button class="action" type="button" data-remind-member="'+esc(person.user_id)+'">ทวงรายบุคคล</button></td></tr>'))+'</section>':'';
- page('เงินสมทบสาขา','กำหนดชำระทุกวันพุธ เริ่มคิดค่าปรับวันพฤหัสบดี วันละ 5 บาทจนกว่าเหรัญญิกจะยืนยันครบ',createForm+(!isReviewer?payForm:'')+reminderCard+'<section class="card"><h3>ยอดเงินสมทบรายสัปดาห์</h3>'+table(['สัปดาห์','วันที่เริ่ม','ครบกำหนด','ยอดที่กำหนด','ชำระแล้ว','เงินต้นค้าง','ค่าปรับค้าง','รอตรวจสอบ','ยอดรวมที่ต้องจ่าย','สถานะค่าปรับ'],pRows)+'</section><section class="card"><h3>'+(isReviewer?'รายการส่งเงินสมทบจากสมาชิก':'ประวัติการส่งเงินสมทบของฉัน')+'</h3>'+table(['สมาชิก','สัปดาห์','จำนวนเงิน','สถานะ','วันที่ส่ง','วันที่ตรวจสอบ','หลักฐาน','การดำเนินการ'],payRows)+'</section>');
+ page('เงินสมทบสาขา','กำหนดชำระทุกวันพุธ เริ่มคิดค่าปรับวันพฤหัสบดี วันละ 5 บาทจนกว่าเหรัญญิกจะยืนยันครบ',createForm+(!isReviewer?payForm:'')+reminderCard+'<section class="card"><h3>ยอดเงินสมทบรายสัปดาห์</h3>'+table(['สัปดาห์','วันที่เริ่ม','ครบกำหนด','ยอดที่กำหนด','ชำระแล้ว','เงินต้นค้าง','ค่าปรับค้าง','รอตรวจสอบ','ยอดรวมที่ต้องจ่าย','สถานะค่าปรับ'],pRows)+'</section><section class="card"><h3>'+(isReviewer?'ประวัติการส่งเงินสมทบของสมาชิก':'ประวัติการส่งเงินสมทบของฉัน')+'</h3><p class="muted">จัดกลุ่มตามเดือน และแบ่งเป็นสัปดาห์ที่ 1–5 ภายในแต่ละเดือน</p>'+monthHistoryHtml+'</section>');
  const pf=document.getElementById('periodForm');if(pf)pf.onsubmit=async e=>{e.preventDefault();try{await api('/contributions',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(pf)))});notify('สร้างรอบเงินสมทบเรียบร้อยแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถสร้างรอบเงินสมทบได้','error')}};
  const sf=document.getElementById('payForm');if(sf)sf.onsubmit=async e=>{e.preventDefault();try{const response=await fetch('/api/contributions/pay',{method:'POST',body:new FormData(sf)});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถส่งหลักฐานได้')}notify('ส่งหลักฐานเรียบร้อยแล้ว รอเหรัญญิกตรวจสอบ');renderContributions()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
  document.querySelectorAll('[data-pay]').forEach(button=>button.onclick=async()=>{let note='';if(button.dataset.decision==='rejected'){const result=await Swal.fire({title:'เหตุผลที่ไม่อนุมัติ',input:'textarea',inputPlaceholder:'ระบุเหตุผลให้สมาชิกทราบ',showCancelButton:true,confirmButtonText:'บันทึกผล',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'});if(!result.isConfirmed)return;note=result.value||''}try{await api('/contributions/review',{method:'POST',body:JSON.stringify({payment_id:button.dataset.pay,status:button.dataset.decision,note})});notify('บันทึกผลการตรวจสอบแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถตรวจสอบรายการได้','error')}});
@@ -332,8 +365,9 @@ async function renderReimbursements(){
  });
  const sourceOptions=accounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.bank_name+' — '+a.purpose+' ('+(a.transfer_role==='vice_president'?'รองประธานเป็นผู้โอน':'เหรัญญิกเป็นผู้โอน')+')')+'</option>').join('');
  const createForm='<section class="card"><h3>ส่งคำขอเบิกจ่าย</h3><form id="requestForm"><label>วัตถุประสงค์</label><input class="field" name="purpose" placeholder="วัตถุประสงค์การเบิก" required><label>ชื่อผู้รับเงิน / โอนให้ใคร</label><input class="field" name="recipient_name" placeholder="ระบุชื่อผู้รับเงิน" required><label>จำนวนเงิน (บาท)</label><input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="จำนวนเงิน" required><label>ขอเบิกจากแหล่งเงิน / บัญชี</label><select class="field" name="source_account_id" required><option value="">เลือกแหล่งเงิน</option>'+sourceOptions+'</select><label>วันที่ขอเบิก</label><input class="field" name="requested_date" type="date" value="'+new Date().toISOString().slice(0,10)+'" required><label>แนบเอกสารประกอบทีละไฟล์ รายการจะแสดงด้านล่าง สามารถเพิ่มหรือลบได้ (JPG, PNG หรือ PDF สูงสุด 10 ไฟล์ ไฟล์ละไม่เกิน 10 MB)</label><input class="field" name="proof" type="file" accept="image/jpeg,image/png,application/pdf" required><button class="primary" '+(accounts.length?'':'disabled')+'>ส่งคำขอเบิกจ่าย</button></form></section>';
- page('เบิกจ่าย / ขออนุมัติ','ระบุแหล่งเงินตั้งแต่ต้นทาง แยกผู้รับผิดชอบการโอนออกจากลำดับอนุมัติ',createForm+'<section class="card"><h3>'+(isMember?'คำขอเบิกจ่ายของฉัน':'รายการคำขอเบิกจ่าย')+'</h3>'+table(['ผู้ขอ','ผู้รับเงิน','วัตถุประสงค์','จำนวนเงิน','สถานะ','แหล่งเงิน/ผู้โอน','ผลการอนุมัติ','เอกสาร','การดำเนินการ'],rowsHtml)+'</section>');
- const form=document.getElementById('requestForm');if(form){const queue=bindMultiFileQueue(form.querySelector('input[name="proof"]'),{allowedTypes:['image/jpeg','image/png','application/pdf']});form.onsubmit=async e=>{e.preventDefault();if(!queue.count()){notify('กรุณาแนบเอกสารประกอบอย่างน้อย 1 ไฟล์','error');return}const fd=new FormData(form);queue.appendTo(fd,'proof');try{const response=await fetch('/api/reimbursements',{method:'POST',body:fd});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถส่งคำขอได้')}notify('ส่งคำขอเบิกจ่ายพร้อมเอกสาร '+queue.count()+' ไฟล์แล้ว');renderReimbursements()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}}}
+ const memberReviewPanel=isMember?memberReviewStatusPanel(rows,[]):'';
+ page('เบิกจ่าย / ขออนุมัติ','ระบุแหล่งเงินตั้งแต่ต้นทาง แยกผู้รับผิดชอบการโอนออกจากลำดับอนุมัติ',memberReviewPanel+createForm+'<section class="card"><h3>'+(isMember?'คำขอเบิกจ่ายของฉัน':'รายการคำขอเบิกจ่าย')+'</h3>'+table(['ผู้ขอ','ผู้รับเงิน','วัตถุประสงค์','จำนวนเงิน','สถานะ','แหล่งเงิน/ผู้โอน','ผลการอนุมัติ','เอกสาร','การดำเนินการ'],rowsHtml)+'</section>');
+ const form=document.getElementById('requestForm');if(form){const queue=bindMultiFileQueue(form.querySelector('input[name="proof"]'),{allowedTypes:['image/jpeg','image/png','application/pdf']});form.onsubmit=async e=>{e.preventDefault();if(!queue||!queue.count()){notify('กรุณาแนบเอกสารประกอบอย่างน้อย 1 ไฟล์','error');return}const submit=form.querySelector('button[type="submit"],button:not([type])');if(submit){submit.disabled=true;submit.textContent='กำลังส่งคำขอและอัปโหลดไฟล์…'}const fd=new FormData(form);queue.appendTo(fd,'proof');try{const response=await fetch('/api/reimbursements',{method:'POST',body:fd,credentials:'include'});if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.message||'ไม่สามารถส่งคำขอได้')}const result=await response.json();notify('ส่งคำขอเบิกจ่ายพร้อมเอกสาร '+Number(result.proof_count||queue.count())+' ไฟล์แล้ว');await renderReimbursements()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}finally{if(submit){submit.disabled=false;submit.textContent='ส่งคำขอเบิกจ่าย'}}}}
  document.querySelectorAll('[data-payment-proof-for]').forEach(input=>bindMultiFileQueue(input,{allowedTypes:['image/jpeg','image/png','application/pdf']}));
  document.querySelectorAll('[data-request]').forEach(button=>button.onclick=async()=>{const id=button.dataset.request,action=button.dataset.action;try{
   if(action==='pay'){
@@ -1267,15 +1301,45 @@ function isoAddDays(value,days){
  const date=new Date(String(value).slice(0,10)+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+days);
  return date.toISOString().slice(0,10);
 }
+function dbUtcToBangkokDate(value){
+ if(!value)return '';
+ const raw=String(value);
+ const date=new Date(/[zZ]|[+-][0-9]{2}:?[0-9]{2}$/.test(raw)?raw:raw.replace(' ','T')+'Z');
+ if(Number.isNaN(date.getTime()))return raw.slice(0,10);
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+ const get=type=>parts.find(part=>part.type===type)?.value||'';
+ return get('year')+'-'+get('month')+'-'+get('day');
+}
 function contributionDebt(period,payments,asOf=isoBangkokDay()){
  const list=(payments||[]).filter(payment=>payment.period_id===period.id);
  const approvedRows=list.filter(payment=>payment.status==='approved');
+ const pendingRows=list.filter(payment=>payment.status==='pending');
  const approved=approvedRows.reduce((sum,payment)=>sum+Number(payment.amount||0),0);
- const pendingTotal=list.filter(payment=>payment.status==='pending').reduce((sum,payment)=>sum+Number(payment.amount||0),0);
+ const pendingTotal=pendingRows.reduce((sum,payment)=>sum+Number(payment.amount||0),0);
  const settledRows=approvedRows.filter(payment=>payment.settled_at).sort((a,b)=>String(a.settled_at).localeCompare(String(b.settled_at)));
  const settledAt=settledRows.length?settledRows[settledRows.length-1].settled_at:null;
  const cutoff=settledAt?String(settledAt).slice(0,10):asOf;
- const lateDays=isoDayDiff(String(period.due_at||'').slice(0,10),cutoff);
+ const dueDate=String(period.due_at||'').slice(0,10);
+ const calendarLateDays=isoDayDiff(dueDate,cutoff);
+ const intervals=[];
+ for(const payment of list){
+  const submittedDate=dbUtcToBangkokDate(payment.submitted_at);
+  if(!submittedDate)continue;
+  const reviewedDate=payment.status==='pending'?cutoff:(payment.reviewed_at?String(payment.reviewed_at).slice(0,10):'');
+  if(!reviewedDate)continue;
+  const pauseFrom=isoAddDays(submittedDate,-1),start=pauseFrom>dueDate?pauseFrom:dueDate;
+  const end=reviewedDate<cutoff?reviewedDate:cutoff;
+  if(end>start)intervals.push({start,end});
+ }
+ intervals.sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
+ let pausedDays=0,activeInterval=null;
+ for(const interval of intervals){
+  if(!activeInterval){activeInterval={...interval};continue}
+  if(interval.start<=activeInterval.end){if(interval.end>activeInterval.end)activeInterval.end=interval.end}
+  else{pausedDays+=isoDayDiff(activeInterval.start,activeInterval.end);activeInterval={...interval}}
+ }
+ if(activeInterval)pausedDays+=isoDayDiff(activeInterval.start,activeInterval.end);
+ const lateDays=Math.max(0,calendarLateDays-pausedDays);
  const accruedFee=lateDays*Number(period.late_fee_per_day||0);
  const principal=Math.max(0,Number(period.amount||0));
  const principalPaid=Math.min(principal,approved);
@@ -1283,7 +1347,7 @@ function contributionDebt(period,payments,asOf=isoBangkokDay()){
  const feePaid=Math.max(0,approved-principal);
  const feeDue=Math.max(0,accruedFee-feePaid);
  const totalDue=principalDue+feeDue;
- return {approved,pending:pendingTotal,principalDue,accruedFee,feePaid,feeDue,totalDue,lateDays,settledAt,settled:!!settledAt};
+ return {approved,pending:pendingTotal,pendingReview:pendingRows.length>0,principalDue,accruedFee,feePaid,feeDue,totalDue,lateDays,settledAt,settled:!!settledAt};
 }
 async function ensureContributionSettledAt(env,period,userId,payments,asOf=isoBangkokDay()){
  const debt=contributionDebt(period,payments,asOf);
@@ -1644,18 +1708,19 @@ function contributionReminderMessage(reminderDate,slot,people){
 }
 async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=null){
  const [usersResult,periodsResult,paymentsResult]=await Promise.all([
-  env.DB.prepare("SELECT id,display_name,username,role FROM users WHERE active=1 AND role<>'super_admin' "+(targetUserId?'AND id=? ':'')+"ORDER BY display_name").bind(...(targetUserId?[targetUserId]:[])).all(),
+  env.DB.prepare("SELECT id,display_name,username,role,created_at FROM users WHERE active=1 AND role<>'super_admin' "+(targetUserId?'AND id=? ':'')+"ORDER BY display_name").bind(...(targetUserId?[targetUserId]:[])).all(),
   env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start').all(),
   env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments ORDER BY reviewed_at,submitted_at').all()
  ]);
  const users=usersResult.results||[],periods=periodsResult.results||[],payments=paymentsResult.results||[],people=[];
  for(const user of users){
-  const entries=[];
+  const memberSince=dbUtcToBangkokDate(user.created_at),entries=[];
   for(const period of periods){
+   if(memberSince&&String(period.week_start)<memberSince)continue;
    const list=payments.filter(payment=>payment.user_id===user.id&&payment.period_id===period.id);
    const debt=await ensureContributionSettledAt(env,period,user.id,list,asOf);
    if(debt.totalDue>0){
-    entries.push({period_id:period.id,title:period.title,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
+    entries.push({period_id:period.id,title:period.title,week_start:period.week_start,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,pending_review:debt.pendingReview,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
    }
   }
   if(entries.length){
@@ -1996,7 +2061,7 @@ if(url.pathname==='/api/accounts'&&request.method==='POST'){
  return json({ok:true,id});
 }
 if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
- if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์แก้ไขข้อมูลบัญชีธนาคาร'},403);
+ if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์แก้ไขข้อมูลบัญชีธนาคาร'},403);
  const v=await request.json(),id=String(v.id||'');
  if(!id)return json({message:'ไม่พบรหัสบัญชี'},400);
  const old=await env.DB.prepare('SELECT id,bank_name,account_name,account_number,purpose,transfer_role,color,opening_balance FROM bank_accounts WHERE id=? AND active=1').bind(id).first();
@@ -2005,6 +2070,7 @@ if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
  if(!bank||!name||!number||!/^[0-9-]{6,30}$/.test(number)||!purpose||!['treasurer','vice_president'].includes(transferRole)||!/^#[0-9a-fA-F]{6}$/.test(color))return json({message:'กรุณาตรวจสอบข้อมูลบัญชีธนาคาร'},400);
  let opening=Number(old.opening_balance);
  if(v.balance!==undefined){
+  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ปรับยอดคงเหลือได้'},403);
   const target=Math.round(Number(v.balance)*100);
   if(!Number.isSafeInteger(target))return json({message:'ยอดคงเหลือไม่ถูกต้อง'},400);
   const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543)));
@@ -2122,7 +2188,7 @@ if(url.pathname==='/api/members/import'&&request.method==='POST'){
 }
 if(url.pathname==='/api/members'&&request.method==='GET'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูข้อมูลสมาชิก'},403);
- const rows=await env.DB.prepare('SELECT id,username,student_id,display_name,role,active,created_at FROM users ORDER BY role,display_name').all();
+ const rows=await env.DB.prepare('SELECT id,username,student_id,display_name,role,active,created_at FROM users WHERE active=1 ORDER BY role,display_name').all();
  return json({items:rows.results||[]});
 }if(url.pathname==='/api/members'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบบัญชีได้'},403);
@@ -2180,23 +2246,27 @@ if(url.pathname==='/api/members/role'&&request.method==='POST'){
 }
 if(url.pathname==='/api/contributions'&&request.method==='GET'){
  const admin=['super_admin','treasurer'].includes(u.role),today=isoBangkokDay();
- const [periodRows,paymentRows,configRows]=await Promise.all([
+ const [periodRows,paymentRows,configRows,memberCreatedRow]=await Promise.all([
   env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start DESC').all(),
-  admin?env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
-  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all()
+  admin?env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
+  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all(),
+  env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first()
  ]);
+ const memberSince=dbUtcToBangkokDate(memberCreatedRow?.created_at);
+ const visiblePeriodRows=(periodRows.results||[]).filter(period=>admin||!memberSince||String(period.week_start)>=memberSince);
+ const visiblePayments=(paymentRows.results||[]).filter(payment=>admin||!memberSince||String(payment.period_week_start)>=memberSince);
  const periods=[];
- for(const period of periodRows.results||[]){
-  const mine=(paymentRows.results||[]).filter(payment=>payment.period_id===period.id&&payment.user_id===u.id);
+ for(const period of visiblePeriodRows){
+  const mine=visiblePayments.filter(payment=>payment.period_id===period.id&&payment.user_id===u.id);
   const debt=await ensureContributionSettledAt(env,period,u.id,mine,today);
-  periods.push({...period,my_paid:debt.approved,my_pending:debt.pending,my_due:debt.principalDue,late_fee:debt.feeDue,my_fee_paid:debt.feePaid,my_total_due:debt.totalDue,late_days:debt.lateDays,settled_at:debt.settledAt});
+  periods.push({...period,my_paid:debt.approved,my_pending:debt.pending,pending_review:debt.pendingReview,my_due:debt.principalDue,late_fee:debt.feeDue,my_fee_paid:debt.feePaid,my_total_due:debt.totalDue,late_days:debt.lateDays,settled_at:debt.settledAt});
  }
  let memberBalances=[];
  if(admin){
   const summary=await collectContributionDebts(env,today);
   memberBalances=summary.people.map(person=>({...person,username:person.username||''}));
  }
- return json({periods,payments:paymentRows.results||[],member_balances:memberBalances,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
+ return json({periods,payments:visiblePayments,member_balances:memberBalances,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
 }
 if(url.pathname==='/api/contributions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์กำหนดรอบเงินสมทบ'},403);
@@ -2230,6 +2300,7 @@ if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
  const form=await request.formData(),periodId=String(form.get('period_id')||''),amount=Math.round(Number(form.get('amount'))*100),file=form.get('proof');
  if(!periodId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบจำนวนเงินและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
+ if(u.role==='member'){const member=await env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first(),memberSince=dbUtcToBangkokDate(member?.created_at);if(memberSince&&String(period.week_start)<memberSince)return json({message:'สมาชิกต้องเริ่มชำระเงินสมทบตั้งแต่สัปดาห์ที่สมัครเข้าระบบเป็นต้นไป'},403)}
  const existing=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(periodId,u.id).all();
  const debt=await ensureContributionSettledAt(env,period,u.id,existing.results||[],isoBangkokDay()),payable=Math.max(0,debt.totalDue-debt.pending);
  if(amount>payable)return json({message:'จำนวนเงินเกินยอดที่ต้องชำระคงเหลือ รวมค่าปรับสะสม '+chatAmount(debt.feeDue)},400);
