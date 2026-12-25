@@ -849,7 +849,7 @@ async function renderGoogleChatMembers(){
  let oauthStatus={connected:false};try{oauthStatus=await api('/google-chat/oauth/status')}catch(_){}
  let result;
  try{result=await api('/google-chat/members')}
- catch(error){const connectBox='<div class="notice" style="margin-bottom:12px">ต้องเชื่อมต่อบัญชี Google ที่เป็นสมาชิกของห้องนี้ด้วย User OAuth เพื่อให้ Google เปิดเผยอีเมลสมาชิก</div><a class="primary" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="/api/google-chat/oauth/start">เชื่อมต่อบัญชี Google</a>';page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance','<section class="card">'+connectBox+'<div class="empty" style="margin-top:14px">'+esc(error.message||'ไม่สามารถอ่านสมาชิก Google Chat ได้')+'</div><button class="action" id="retryGoogleMembers">ลองอีกครั้ง</button></section>');document.getElementById('retryGoogleMembers').onclick=()=>loadView('google-chat-members');return}
+ catch(error){const connectBox='<a class="primary" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="/api/google-chat/oauth/start">เชื่อมต่อบัญชี Google</a>';page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance','<section class="card">'+connectBox+'<div class="empty" style="margin-top:14px">'+esc(error.message||'ไม่สามารถอ่านสมาชิก Google Chat ได้')+'</div><button class="action" id="retryGoogleMembers">ลองอีกครั้ง</button></section>');document.getElementById('retryGoogleMembers').onclick=()=>loadView('google-chat-members');return}
  const members=result.members||[];
  const statusLabel=state=>state==='JOINED'?'เข้าร่วมห้องแล้ว':state==='INVITED'?'รอตอบรับคำเชิญ':state||'ไม่ทราบสถานะ';
  const rows=members.map(member=>{
@@ -858,7 +858,7 @@ async function renderGoogleChatMembers(){
  }).join('');
  const oauthPanel=oauthStatus.connected
   ?'<div class="notice" style="margin-bottom:12px">เชื่อมต่อบัญชี Google สำหรับอ่านรายชื่อสมาชิกแล้ว'+(result.authenticated_as_user?' · กำลังใช้ User Authentication':' · กำลังใช้ Chat App Authentication')+'</div><button class="action" type="button" id="disconnectGoogleOAuth">ยกเลิกการเชื่อมต่อบัญชี Google</button>'
-  :'<div class="notice" style="margin-bottom:12px">หากต้องการแสดงอีเมลสมาชิก ให้เชื่อมต่อบัญชี Google ที่เป็นสมาชิกของห้องนี้ โดยอนุญาตสิทธิ์อ่านรายชื่อสมาชิก</div><a class="primary" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="/api/google-chat/oauth/start">เชื่อมต่อบัญชี Google เพื่อแสดงอีเมล</a>';
+  :'<a class="primary" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="/api/google-chat/oauth/start">เชื่อมต่อบัญชี Google เพื่อแสดงอีเมล</a>';
  page('สมาชิก Google Chat','รายชื่อสมาชิกในห้อง Google Chat ที่เชื่อมต่อกับ SSFinance',
  '<section class="card"><div><h3>สมาชิกในห้อง ('+members.length+' คน)</h3></div>'+oauthPanel+'<div style="margin-top:14px">'+(rows||'<div class="empty">ยังไม่มีสมาชิกที่แสดงได้</div>')+'</div></section>');
  const disconnectButton=document.getElementById('disconnectGoogleOAuth');if(disconnectButton)disconnectButton.onclick=async()=>{if(!confirm('ยกเลิกการเชื่อมต่อบัญชี Google สำหรับอ่านสมาชิกหรือไม่?'))return;try{await api('/google-chat/oauth/disconnect',{method:'POST',body:JSON.stringify({})});await renderGoogleChatMembers()}catch(error){notify(error.message||'ยกเลิกการเชื่อมต่อไม่สำเร็จ','error')}};
