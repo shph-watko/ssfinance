@@ -1327,7 +1327,7 @@ function contributionDebt(period,payments,asOf=isoBangkokDay()){
   if(!submittedDate)continue;
   const reviewedDate=payment.status==='pending'?cutoff:(payment.reviewed_at?String(payment.reviewed_at).slice(0,10):'');
   if(!reviewedDate)continue;
-  const start=submittedDate>dueDate?submittedDate:dueDate;
+  const pauseFrom=isoAddDays(submittedDate,-1),start=pauseFrom>dueDate?pauseFrom:dueDate;
   const end=reviewedDate<cutoff?reviewedDate:cutoff;
   if(end>start)intervals.push({start,end});
  }
