@@ -520,7 +520,7 @@ async function renderMembers(){
  const toggleLoginFields=()=>{const isMember=newRole.value==='member';studentGroup.hidden=!isMember;adminGroup.hidden=isMember;studentInput.required=isMember;adminInput.required=!isMember};
  if(newRole)newRole.onchange=toggleLoginFields;toggleLoginFields();
  if(form)form.onsubmit=async e=>{e.preventDefault();try{await api('/members',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});notify('เพิ่มผู้ใช้งานเรียบร้อยแล้ว');renderMembers()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
- const importForm=document.getElementById('memberImportForm');if(importForm)importForm.onsubmit=async e=>{e.preventDefault();try{const file=importForm.elements.namedItem('memberFile').files[0];if(!window.XLSX||!file)throw new Error('ไม่สามารถอ่านไฟล์ได้');const wb=XLSX.read(await file.arrayBuffer(),{type:'array'}),sheet=wb.Sheets[wb.SheetNames[0]],members=XLSX.utils.sheet_to_json(sheet,{defval:''});const result=await api('/members/import',{method:'POST',body:JSON.stringify({members})});notify('นำเข้าสำเร็จ '+result.inserted+' รายการ และข้าม '+result.skipped+' รายการ');renderMembers()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
+ const importForm=document.getElementById('memberImportForm');if(importForm)importForm.onsubmit=async e=>{e.preventDefault();try{const file=importForm.elements.namedItem('memberFile').files[0];if(!window.XLSX||!file)throw new Error('ไม่สามารถอ่านไฟล์ได้');const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellText:true,cellDates:false}),sheet=wb.Sheets[wb.SheetNames[0]],members=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false});const result=await api('/members/import',{method:'POST',body:JSON.stringify({members})});const detail='นำเข้าสำเร็จ '+result.inserted+' รายการ'+(result.reactivated?' เปิดใช้งานบัญชีเดิม '+result.reactivated+' รายการ':'')+' และข้าม '+result.skipped+' รายการ';const reasons=(result.failures||[]).slice(0,8).map(x=>'แถว '+x.row+': '+x.reason).join('\n');notify(detail+(reasons?'\n'+reasons:''),result.skipped?'error':'success');renderMembers()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}};
  document.querySelectorAll('[data-member-details]').forEach(button=>button.onclick=async()=>{
   const x=(d.items||[]).find(item=>item.id===button.dataset.memberDetails);if(!x)return;
   const roleName=roleOptions.find(r=>r[0]===x.role)?.[1]||x.role;
@@ -2403,26 +2403,43 @@ if(url.pathname==='/api/members/template.csv'&&request.method==='GET'){
  return new Response('\uFEFFstudent_id,display_name,password\r\n',{headers:{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="ssfinance-members-template.csv"','cache-control':'no-store'}});
 }
 if(url.pathname==='/api/members/import'&&request.method==='POST'){
- if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์นำเข้าสมาชิก'},403);
- const v=await request.json();
- const members=Array.isArray(v.members)?v.members:[];
- if(!members.length||members.length>500)return json({message:'ไฟล์ต้องมีสมาชิก 1 ถึง 500 รายการ'},400);
- let inserted=0,skipped=0;
- const failures=[];
- for(let i=0;i<members.length;i++){
-  const row=members[i]||{};
-  const student=String(row.student_id||row.Student_ID||row['รหัสนิสิต']||'').trim();
-  const name=String(row.display_name||row.name||row['ชื่อ-นามสกุล']||'').trim();
-  const pw=String(row.password||row.Password||row['รหัสผ่าน']||'');
-  if(!student||!name||!pw){skipped++;failures.push({row:i+2,reason:'กรุณาระบุรหัสนิสิต ชื่อ-นามสกุล และรหัสผ่านในไฟล์ให้ครบถ้วน'});continue;}
-  const id=crypto.randomUUID();
-  const salt=crypto.randomUUID().replaceAll('-','');
-  const hash=await passwordHash(pw,salt);
-  const result=await env.DB.prepare("INSERT OR IGNORE INTO users(id,username,student_id,display_name,password_hash,role) VALUES(?,?,?,?,?,?)").bind(id,student,student,name,salt+'$'+hash,'member').run();
-  if((result.meta?.changes||0)>0){inserted++;}else{skipped++;}
- }
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'import','users',JSON.stringify({inserted,skipped,total:members.length})).run();
- return json({ok:true,inserted,skipped,failures});
+  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์นำเข้าสมาชิก'},403);
+  const v=await request.json();
+  const members=Array.isArray(v.members)?v.members:[];
+  if(!members.length||members.length>500)return json({message:'ไฟล์ต้องมีสมาชิก 1 ถึง 500 รายการ'},400);
+  let inserted=0,reactivated=0,skipped=0;
+  const failures=[];
+  const cell=(row,keys)=>{for(const key of keys){if(row[key]!==undefined&&row[key]!==null&&String(row[key])!=='')return row[key];}return '';};
+  const normalizeId=value=>{
+   let out=String(value??'').trim();
+   if(/^\\d+\\.0+$/.test(out))out=out.replace(/\\.0+$/,'');
+   if(/^\\d+(?:\\.\\d+)?e[+\\-]?\\d+$/i.test(out)){const n=Number(out);if(Number.isSafeInteger(n))out=String(n);}
+   return out;
+  };
+  for(let i=0;i<members.length;i++){
+   const row=members[i]||{};
+   const student=normalizeId(cell(row,['student_id','Student_ID','student id','รหัสนิสิต']));
+   const name=String(cell(row,['display_name','name','ชื่อ-นามสกุล','ชื่อ–นามสกุล'])??'').trim();
+   const pwValue=cell(row,['password','Password','รหัสผ่าน']);
+   const pw=pwValue===null||pwValue===undefined?'':String(pwValue);
+   if(!student||!name||pw===''){skipped++;failures.push({row:i+2,reason:'กรุณาระบุรหัสนิสิต ชื่อ-นามสกุล และรหัสผ่านให้ครบ'});continue;}
+   try{
+    const existing=await env.DB.prepare('SELECT id,role,active FROM users WHERE username=? OR student_id=? LIMIT 1').bind(student,student).first();
+    const salt=crypto.randomUUID().replaceAll('-','');
+    const hash=await passwordHash(pw,salt);
+    if(existing){
+     if(existing.role!=='member'){skipped++;failures.push({row:i+2,reason:'รหัสนี้ถูกใช้กับบัญชีผู้ดูแล ไม่สามารถนำเข้าทับได้'});continue;}
+     if(Number(existing.active)===1){skipped++;failures.push({row:i+2,reason:'มีบัญชีรหัสนิสิตนี้อยู่แล้วและกำลังใช้งาน'});continue;}
+     await env.DB.prepare('UPDATE users SET username=?,student_id=?,display_name=?,password_hash=?,active=1 WHERE id=? AND role=? AND active=0').bind(student,student,name,salt+'$'+hash,existing.id,'member').run();
+     reactivated++;continue;
+    }
+    const id=crypto.randomUUID();
+    const result=await env.DB.prepare('INSERT INTO users(id,username,student_id,display_name,password_hash,role,active) VALUES(?,?,?,?,?,?,1)').bind(id,student,student,name,salt+'$'+hash,'member').run();
+    if((result.meta?.changes||0)>0)inserted++;else{skipped++;failures.push({row:i+2,reason:'ไม่สามารถบันทึกข้อมูลได้ อาจมีรหัสซ้ำ'});}
+   }catch(err){skipped++;failures.push({row:i+2,reason:'เกิดข้อผิดพลาดในการบันทึกข้อมูล: '+String(err?.message||'กรุณาตรวจสอบข้อมูล')});}
+  }
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'import','users',JSON.stringify({inserted,reactivated,skipped,total:members.length})).run();
+  return json({ok:true,inserted,reactivated,skipped,failures});
 }
 if(url.pathname==='/api/members'&&request.method==='GET'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูข้อมูลสมาชิก'},403);
