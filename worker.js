@@ -1255,8 +1255,8 @@ function withReleasePrompt(baseHtml){
  return bodyClose>=0?baseHtml.slice(0,bodyClose)+script+baseHtml.slice(bodyClose):baseHtml+script;
 }
 async function firstPendingReleaseRole(env,version){
- const release=await env.DB.prepare('SELECT all_roles FROM developer_releases WHERE version=?').bind(version).first();
- if(Number(release?.all_roles)===1){
+ const releaseMode=await env.DB.prepare('SELECT all_roles FROM developer_release_modes WHERE version=?').bind(version).first();
+ if(Number(releaseMode?.all_roles)===1){
   const row=await env.DB.prepare("SELECT COUNT(*) AS pending FROM users u LEFT JOIN developer_user_versions v ON v.user_id=u.id WHERE u.active=1 AND NOT EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AND (v.version IS NULL OR v.version<>?)").bind(version).first();
   return Number(row?.pending||0)>0?'__all__':null;
  }
@@ -1269,12 +1269,12 @@ async function firstPendingReleaseRole(env,version){
 }
 async function releaseStatus(env,user){
  if(user.is_developer)return {available:false,can_update:false,is_developer:true};
- const release=await env.DB.prepare('SELECT version,description,all_roles FROM developer_releases WHERE active=1 ORDER BY created_at DESC LIMIT 1').first();
+ const release=await env.DB.prepare('SELECT version,description FROM developer_releases WHERE active=1 ORDER BY created_at DESC LIMIT 1').first();
  if(!release||release.version==='legacy')return {available:false,can_update:false};
  const assigned=await env.DB.prepare('SELECT version FROM developer_user_versions WHERE user_id=?').bind(user.id).first();
  if(assigned?.version===release.version)return {available:false,can_update:false,current_version:release.version};
  const pendingRole=await firstPendingReleaseRole(env,release.version);
- return {available:!!pendingRole,can_update:pendingRole==='__all__'||pendingRole===user.role,waiting_for_role:pendingRole,all_roles:Number(release.all_roles)===1,version:release.version,description:release.description||''};
+ return {available:!!pendingRole,can_update:pendingRole==='__all__'||pendingRole===user.role,waiting_for_role:pendingRole,version:release.version,description:release.description||''};
 }
 
 async function digest(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -2060,7 +2060,7 @@ if(url.pathname.startsWith('/api/developer/')){
   const snapshotKey='app-releases/'+version+'/index.html';
   await env.FILES.put(snapshotKey,html,{httpMetadata:{contentType:'text/html; charset=utf-8',cacheControl:'private, no-store'}});
   const allRoles=priorityRole==='all',orderedRoles=allRoles?[]:[priorityRole,...DEVELOPER_ROLES.filter(role=>role!==priorityRole)];
-  const statements=[env.DB.prepare('UPDATE developer_releases SET active=0 WHERE active=1'),env.DB.prepare('INSERT INTO developer_releases(version,description,snapshot_key,created_by,active,all_roles) VALUES(?,?,?,?,1,?)').bind(version,description,snapshotKey,u.id,allRoles?1:0),...orderedRoles.map((role,index)=>env.DB.prepare('INSERT INTO developer_release_targets(version,role,priority_order) VALUES(?,?,?)').bind(version,role,index+1)),env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','developer_release',version,JSON.stringify({description,priority_role:priorityRole,all_roles:allRoles,role_order:allRoles?['ทุกสิทธิ์พร้อมกัน']:orderedRoles}))];
+  const statements=[env.DB.prepare('UPDATE developer_releases SET active=0 WHERE active=1'),env.DB.prepare('INSERT INTO developer_releases(version,description,snapshot_key,created_by,active) VALUES(?,?,?,?,1)').bind(version,description,snapshotKey,u.id),env.DB.prepare('INSERT INTO developer_release_modes(version,all_roles) VALUES(?,?)').bind(version,allRoles?1:0),...orderedRoles.map((role,index)=>env.DB.prepare('INSERT INTO developer_release_targets(version,role,priority_order) VALUES(?,?,?)').bind(version,role,index+1)),env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','developer_release',version,JSON.stringify({description,priority_role:priorityRole,all_roles:allRoles,role_order:allRoles?['ทุกสิทธิ์พร้อมกัน']:orderedRoles}))];
   await env.DB.batch(statements);
   return json({ok:true,version,priority_role:priorityRole,role_order:orderedRoles});
  }
