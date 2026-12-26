@@ -2413,7 +2413,7 @@ if(url.pathname==='/api/members/import'&&request.method==='POST'){
   const student=String(row.student_id||row.Student_ID||row['รหัสนิสิต']||'').trim();
   const name=String(row.display_name||row.name||row['ชื่อ-นามสกุล']||'').trim();
   const pw=String(row.password||row.Password||row['รหัสผ่าน']||'');
-  if(!student||!name||pw.length<10){skipped++;failures.push({row:i+2,reason:'ข้อมูลไม่ครบหรือรหัสผ่านสั้นเกินไป'});continue;}
+  if(!student||!name||!pw){skipped++;failures.push({row:i+2,reason:'กรุณาระบุรหัสนิสิต ชื่อ-นามสกุล และรหัสผ่านในไฟล์ให้ครบถ้วน'});continue;}
   const id=crypto.randomUUID();
   const salt=crypto.randomUUID().replaceAll('-','');
   const hash=await passwordHash(pw,salt);
