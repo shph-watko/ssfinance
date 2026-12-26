@@ -1198,6 +1198,20 @@ async function userReleaseHtml(env,user){
 function withReleasePrompt(baseHtml){
  const script=`<script>(function(){
  var busy=false;
+ (function(){
+  var params=new URLSearchParams(location.search),version=params.get('ss_update_loading');
+  if(!version||!document.body||document.getElementById('ssFinanceFullScreenUpdate'))return;
+  var overlay=document.createElement('div');overlay.id='ssFinanceFullScreenUpdate';overlay.setAttribute('role','status');overlay.setAttribute('aria-live','polite');
+  overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:linear-gradient(145deg,#fff8fb,#f8e8ef);color:#760d35;font-family:Sarabun,Tahoma,sans-serif;text-align:center';
+  overlay.innerHTML='<div style="width:min(100%,460px);padding:38px 28px;border:1px solid #ead8e0;border-radius:26px;background:#fff;box-shadow:0 16px 50px rgba(80,15,45,.12)"><div style="width:54px;height:54px;margin:0 auto 22px;border:5px solid #f1dce5;border-top-color:#760d35;border-radius:50%;animation:ssFinanceUpdateSpin .85s linear infinite"></div><div style="font-size:clamp(22px,5vw,30px);font-weight:700;margin-bottom:8px">กำลังโหลดเวอร์ชันใหม่</div><div style="font-size:16px;color:#77636c">ระบบกำลังเตรียมหน้าจอและข้อมูลของคุณ</div><div style="height:7px;background:#f3e8ed;border-radius:9px;overflow:hidden;margin:24px 0 12px"><div style="height:100%;width:38%;background:#760d35;border-radius:9px;animation:ssFinanceUpdateBar 1.6s ease-in-out infinite"></div></div><div style="font-size:13px;color:#97848c">กรุณาอย่าปิดหรือรีเฟรชหน้านี้</div></div>';
+  var style=document.createElement('style');style.textContent='@keyframes ssFinanceUpdateSpin{to{transform:rotate(360deg)}}@keyframes ssFinanceUpdateBar{0%{transform:translateX(-120%)}100%{transform:translateX(300%)}}';document.head.appendChild(style);document.body.appendChild(overlay);
+  var removed=false,timeoutId=0;
+  function removeLoader(){if(removed)return;removed=true;if(timeoutId)clearTimeout(timeoutId);overlay.style.transition='opacity .25s ease';overlay.style.opacity='0';setTimeout(function(){if(overlay.isConnected)overlay.remove();if(style.isConnected)style.remove()},280);var clean=new URL(location.href);clean.searchParams.delete('ss_update_loading');history.replaceState(history.state,'',clean.pathname+clean.search+clean.hash)}
+  var original=window.dashboard;
+  if(typeof original==='function'){window.dashboard=async function(){try{return await original.apply(this,arguments)}finally{setTimeout(removeLoader,350)}}}
+  else{var attempts=0,watch=setInterval(function(){attempts++;if(typeof window.dashboard==='function'){clearInterval(watch);var dashboard=window.dashboard;window.dashboard=async function(){try{return await dashboard.apply(this,arguments)}finally{setTimeout(removeLoader,350)}}}else if(attempts>=300){clearInterval(watch);removeLoader()}},100)}
+  timeoutId=setTimeout(removeLoader,45000);
+ })();
  function formatBytes(bytes){if(!Number.isFinite(bytes)||bytes<=0)return '0 B';var units=['B','KB','MB','GB'],i=0,n=bytes;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:1)+' '+units[i]}
  function paintProgress(percent,loaded,total,label){
   var root=window.Swal&&window.Swal.getHtmlContainer&&window.Swal.getHtmlContainer();if(!root)return;
@@ -1230,7 +1244,12 @@ function withReleasePrompt(baseHtml){
   var committed=await fetch('/api/releases/commit',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:state.version}),cache:'no-store'});
   var result=await committed.json().catch(function(){return {}});
   if(!committed.ok)throw new Error(result.message||'ไม่สามารถบันทึกสถานะการอัปเดตได้');
-  document.open();document.write(content);document.close();
+  await new Promise(function(resolve){setTimeout(resolve,450)});
+  if(window.Swal&&window.Swal.close)window.Swal.close();
+  var destination=new URL('/',location.origin);
+  destination.searchParams.set('ss_update_loading',state.version);
+  destination.searchParams.set('_ss_reload',String(Date.now()));
+  window.location.replace(destination.toString());
  }
  async function checkRelease(){
   if(busy||document.visibilityState==='hidden')return;
