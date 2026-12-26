@@ -1313,7 +1313,7 @@ async function userFor(request,env){const c=request.headers.get('Cookie')||'';co
 const YEAR_DATA_TABLES=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
 const YEAR_DELETE_ORDER=['file_attachments','contribution_period_exclusions','contribution_payments','reimbursement_approvals','reimbursement_requests','transactions','documents','contribution_periods','projects','notifications','audit_logs','bank_accounts'];
 const YEAR_INSERT_ORDER=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
-const YEAR_SETTING_KEYS=['contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day'];
+const YEAR_SETTING_KEYS=['contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day','contribution_bank_account_id'];
 async function yearSetting(env,key,fallback=''){const row=await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();return row?.value??fallback}
 async function putYearSetting(env,key,value){await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,String(value)).run()}
 async function updateYearJob(env,id,patch){const fields=Object.keys(patch),sql='UPDATE financial_year_jobs SET '+fields.map(k=>k+'=?').join(',')+',updated_at=CURRENT_TIMESTAMP WHERE id=?';await env.DB.prepare(sql).bind(...fields.map(k=>patch[k]),id).run()}
@@ -2509,7 +2509,7 @@ if(url.pathname==='/api/contributions'&&request.method==='GET'){
  ]);
  const memberSince=dbUtcToBangkokDate(memberCreatedRow?.created_at),excludedRows=await env.DB.prepare('SELECT period_id FROM contribution_period_exclusions WHERE user_id=?').bind(u.id).all(),excludedPeriods=new Set((excludedRows.results||[]).map(x=>x.period_id));
  const visiblePeriodRows=(periodRows.results||[]).filter(period=>(admin||!memberSince||String(period.week_start)>=memberSince)&&!excludedPeriods.has(period.id));
- const visiblePayments=(paymentRows.results||[]).filter(payment=>admin||!memberSince||String(payment.period_week_start)>=memberSince);
+ const visiblePayments=(paymentRows.results||[]).filter(payment=>(admin||!memberSince||String(payment.period_week_start)>=memberSince)&&!excludedPeriods.has(payment.period_id));
  const periods=[];
  for(const period of visiblePeriodRows){
   const mine=visiblePayments.filter(payment=>payment.period_id===period.id&&payment.user_id===u.id);
