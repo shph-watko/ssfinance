@@ -6,6 +6,7 @@ compatibility_date = "2026-12-22"
 binding = "DB"
 database_name = "ssfinance"
 database_id = "cb0d83c3-5567-430e-a3fa-db3bc15ecace"
+migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "FILES"
