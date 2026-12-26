@@ -2120,6 +2120,7 @@ if(url.pathname.startsWith('/api/developer/')){
   const allRoles=priorityRole==='all',orderedRoles=allRoles?[]:[priorityRole,...DEVELOPER_ROLES.filter(role=>role!==priorityRole)];
   const statements=[env.DB.prepare('UPDATE developer_releases SET active=0 WHERE active=1'),env.DB.prepare('INSERT INTO developer_releases(version,description,snapshot_key,created_by,active) VALUES(?,?,?,?,1)').bind(version,description,snapshotKey,u.id),env.DB.prepare('INSERT INTO developer_release_modes(version,all_roles) VALUES(?,?)').bind(version,allRoles?1:0),...orderedRoles.map((role,index)=>env.DB.prepare('INSERT INTO developer_release_targets(version,role,priority_order) VALUES(?,?,?)').bind(version,role,index+1)),env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','developer_release',version,JSON.stringify({description,priority_role:priorityRole,all_roles:allRoles,role_order:allRoles?['ทุกสิทธิ์พร้อมกัน']:orderedRoles}))];
   await env.DB.batch(statements);
+  notifyGoogleChat(env,ctx,{mode:'text',title:'มีระบบเวอร์ชันใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nมีระบบเวอร์ชันใหม่ '+version+'\nรายละเอียด: '+description+'\nระบบจะทยอยเปิดให้อัปเดตตามกลุ่มเป้าหมายที่กำหนด เมื่อถึงสิทธิ์ของท่าน ระบบจะแสดงหน้าต่างแจ้งให้อัปเดต\nกรุณาติดตามประกาศในระบบ'});
   return json({ok:true,version,priority_role:priorityRole,role_order:orderedRoles});
  }
  return json({message:'ไม่พบรายการนักพัฒนา'},404);
@@ -2816,7 +2817,9 @@ if(url.pathname==='/api/projects'&&request.method==='POST'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์สร้างโครงการ'},403);
  const v=await request.json(),budget=Math.round(Number(v.budget_amount)*100);if(!v.name||!Number.isSafeInteger(budget)||budget<0)return json({message:'กรุณาตรวจสอบข้อมูลงบประมาณ'},400);
  const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO projects(id,name,description,budget_amount,owner_id,start_date,end_date) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.name).trim(),String(v.description||''),budget,u.id,v.start_date||null,v.end_date||null).run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','project',id).run();return json({ok:true,id});
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','project',id).run();
+ notifyGoogleChat(env,ctx,{mode:'text',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'});
+ return json({ok:true,id});
 }
 if(url.pathname==='/api/documents'&&request.method==='GET'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์เข้าถึงเอกสารส่วนกลาง'},403);
