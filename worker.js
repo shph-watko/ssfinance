@@ -1300,9 +1300,9 @@ async function digest(s){const b=await crypto.subtle.digest('SHA-256',new TextEn
 async function passwordHash(password,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},key,256);return [...new Uint8Array(bits)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function userFor(request,env){const c=request.headers.get('Cookie')||'';const token=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!token)return null;const h=await digest(token);const row=await env.DB.prepare('SELECT u.id,u.username,u.display_name,u.student_id,u.role,s.expires_at,EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AS is_developer FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.active=1').bind(h).first();if(!row||row.expires_at<Math.floor(Date.now()/1000)){if(row)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(h).run();return null}row.is_developer=Number(row.is_developer)===1;return row}
 
-const YEAR_DATA_TABLES=['bank_accounts','projects','contribution_periods','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
-const YEAR_DELETE_ORDER=['file_attachments','contribution_payments','reimbursement_approvals','reimbursement_requests','transactions','documents','contribution_periods','projects','notifications','audit_logs','bank_accounts'];
-const YEAR_INSERT_ORDER=['bank_accounts','projects','contribution_periods','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
+const YEAR_DATA_TABLES=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
+const YEAR_DELETE_ORDER=['file_attachments','contribution_period_exclusions','contribution_payments','reimbursement_approvals','reimbursement_requests','transactions','documents','contribution_periods','projects','notifications','audit_logs','bank_accounts'];
+const YEAR_INSERT_ORDER=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
 const YEAR_SETTING_KEYS=['contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day'];
 async function yearSetting(env,key,fallback=''){const row=await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();return row?.value??fallback}
 async function putYearSetting(env,key,value){await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,String(value)).run()}
@@ -1493,6 +1493,34 @@ async function ensureContributionSettledAt(env,period,userId,payments,asOf=isoBa
   }
  }
  return debt;
+}
+async function hardDeleteContributionPayments(env,payments){
+ const rows=Array.isArray(payments)?payments:[];
+ const ids=[...new Set(rows.map(x=>String(x.id||'')).filter(Boolean))];
+ if(!ids.length)return {payments:0,transactions:0};
+ const paymentMarks=ids.map(()=>'?').join(',');
+ const descriptions=ids.map(id=>'เงินสมทบสาขา '+id);
+ const txResult=await env.DB.prepare("SELECT id,proof_key FROM transactions WHERE type='contribution' AND description IN ("+descriptions.map(()=>'?').join(',')+")").bind(...descriptions).all();
+ const transactions=txResult.results||[],txIds=transactions.map(x=>String(x.id));
+ const entityIds=[...ids,...txIds],keys=new Set();
+ for(const row of rows)if(row.proof_key)keys.add(row.proof_key);
+ for(const row of transactions)if(row.proof_key)keys.add(row.proof_key);
+ const files=await env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_id IN ("+entityIds.map(()=>'?').join(',')+")").bind(...entityIds).all();
+ for(const row of files.results||[])if(row.object_key)keys.add(row.object_key);
+ for(const key of keys)try{await env.FILES.delete(key)}catch(error){console.warn('Unable to delete contribution proof',error?.message||error)}
+ const statements=[
+  env.DB.prepare("DELETE FROM audit_logs WHERE entity='contribution_payment' AND entity_id IN ("+paymentMarks+")").bind(...ids),
+  env.DB.prepare("DELETE FROM file_attachments WHERE entity_id IN ("+entityIds.map(()=>'?').join(',')+")").bind(...entityIds),
+  env.DB.prepare("DELETE FROM contribution_payments WHERE id IN ("+paymentMarks+")").bind(...ids)
+ ];
+ if(txIds.length){
+  const txMarks=txIds.map(()=>'?').join(',');
+  statements.splice(1,0,env.DB.prepare("DELETE FROM audit_logs WHERE entity='transaction' AND entity_id IN ("+txMarks+")").bind(...txIds));
+  statements.splice(2,0,env.DB.prepare("DELETE FROM transactions WHERE id IN ("+txMarks+")").bind(...txIds));
+ }
+ await env.DB.batch(statements);
+ await env.DB.prepare("DELETE FROM notifications WHERE user_id IS NULL AND title='มีรายการเงินสมทบส่งตรวจสอบ' AND NOT EXISTS (SELECT 1 FROM contribution_payments WHERE status='pending')").run();
+ return {payments:ids.length,transactions:txIds.length};
 }
 const GOOGLE_CHAT_ADDON_ENDPOINT='https://ssfinance.mywebapp.website/api/google-chat/events';
 const GOOGLE_CHAT_ADDON_SERVICE_EMAIL='service-1071937709481@gcp-sa-gsuiteaddons.iam.gserviceaccount.com';
@@ -1846,11 +1874,12 @@ async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=nu
   env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start').all(),
   env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments ORDER BY reviewed_at,submitted_at').all()
  ]);
- const users=usersResult.results||[],periods=periodsResult.results||[],payments=paymentsResult.results||[],people=[];
+ const users=usersResult.results||[],periods=periodsResult.results||[],payments=paymentsResult.results||[],people=[],exclusionRows=await env.DB.prepare('SELECT period_id,user_id FROM contribution_period_exclusions').all(),excluded=new Set((exclusionRows.results||[]).map(x=>String(x.user_id)+'|'+String(x.period_id)));
  for(const user of users){
   const memberSince=dbUtcToBangkokDate(user.created_at),entries=[];
   for(const period of periods){
    if(memberSince&&String(period.week_start)<memberSince)continue;
+   if(excluded.has(String(user.id)+'|'+String(period.id)))continue;
    const list=payments.filter(payment=>payment.user_id===user.id&&payment.period_id===period.id);
    const debt=await ensureContributionSettledAt(env,period,user.id,list,asOf);
    if(debt.totalDue>0){
@@ -2451,14 +2480,15 @@ if(url.pathname==='/api/members/role'&&request.method==='POST'){
 }
 if(url.pathname==='/api/contributions'&&request.method==='GET'){
  const admin=['super_admin','treasurer'].includes(u.role),today=isoBangkokDay();
- const [periodRows,paymentRows,configRows,memberCreatedRow]=await Promise.all([
+ const [periodRows,paymentRows,configRows,memberCreatedRow,transferAccount]=await Promise.all([
   env.DB.prepare('SELECT * FROM contribution_periods ORDER BY week_start DESC').all(),
   admin?env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,p.due_at period_due_at,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id ORDER BY cp.submitted_at DESC LIMIT 300').all():env.DB.prepare('SELECT cp.*,p.title period_title,p.week_start period_week_start,p.due_at period_due_at,us.display_name member_name,us.username FROM contribution_payments cp JOIN contribution_periods p ON p.id=cp.period_id JOIN users us ON us.id=cp.user_id WHERE cp.user_id=? ORDER BY cp.submitted_at DESC').bind(u.id).all(),
-  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day')").all(),
-  env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first()
+  env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_day','contribution_due_time','late_fee_per_day','contribution_bank_account_id')").all(),
+  env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first(),
+  env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose FROM bank_accounts a JOIN settings s ON s.value=a.id WHERE s.key='contribution_bank_account_id' AND a.active=1 LIMIT 1").first()
  ]);
- const memberSince=dbUtcToBangkokDate(memberCreatedRow?.created_at);
- const visiblePeriodRows=(periodRows.results||[]).filter(period=>admin||!memberSince||String(period.week_start)>=memberSince);
+ const memberSince=dbUtcToBangkokDate(memberCreatedRow?.created_at),excludedRows=await env.DB.prepare('SELECT period_id FROM contribution_period_exclusions WHERE user_id=?').bind(u.id).all(),excludedPeriods=new Set((excludedRows.results||[]).map(x=>x.period_id));
+ const visiblePeriodRows=(periodRows.results||[]).filter(period=>(admin||!memberSince||String(period.week_start)>=memberSince)&&!excludedPeriods.has(period.id));
  const visiblePayments=(paymentRows.results||[]).filter(payment=>admin||!memberSince||String(payment.period_week_start)>=memberSince);
  const periods=[];
  for(const period of visiblePeriodRows){
@@ -2471,7 +2501,7 @@ if(url.pathname==='/api/contributions'&&request.method==='GET'){
   const summary=await collectContributionDebts(env,today);
   memberBalances=summary.people.map(person=>({...person,username:person.username||''}));
  }
- return json({periods,payments:visiblePayments,member_balances:memberBalances,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
+ return json({periods,payments:visiblePayments,member_balances:memberBalances,transfer_account:transferAccount||null,settings:Object.fromEntries((configRows.results||[]).map(x=>[x.key,x.value]))});
 }
 if(url.pathname==='/api/contributions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์กำหนดรอบเงินสมทบ'},403);
