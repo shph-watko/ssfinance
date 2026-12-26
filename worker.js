@@ -2324,7 +2324,6 @@ if(url.pathname==='/api/accounts'&&request.method==='PATCH'){
  await env.DB.prepare('UPDATE bank_accounts SET bank_name=?,account_name=?,account_number=?,purpose=?,transfer_role=?,color=?,opening_balance=? WHERE id=?').bind(bank,name,number,purpose,transferRole,color,opening,id).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','bank_account',id,JSON.stringify({before:old,after:{bank_name:bank,account_name:name,account_number:number,purpose,transfer_role:transferRole,color,opening_balance:opening,balance:v.balance??null}})).run();
  const currentBalance=await env.DB.prepare("SELECT ?+COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) balance FROM transactions WHERE account_id=? AND transaction_date<?").bind(opening,id,String(Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543)))-543+1)+'-01-01').first();
- notifyGoogleChat(env,ctx,{mode:'card',title:v.balance!==undefined?'มีการปรับยอดบัญชีธนาคาร':'มีการแก้ไขข้อมูลบัญชีธนาคาร',subtitle:bank+' — '+purpose,fields:[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'บัญชี',value:name+' / '+number},{label:'ผู้รับผิดชอบการโอน',value:transferRole==='vice_president'?'รองประธานสาขา':'เหรัญญิก'},{label:'ยอดคงเหลือปัจจุบัน',value:chatAmount(currentBalance?.balance||0)},{label:'สีประจำบัญชี',value:color},{label:'ยอดก่อนปรับ',value:v.balance!==undefined?chatAmount(Number(old.opening_balance)): '-' }],color:'#d93025'});
  return json({ok:true});
 }
 if(url.pathname==='/api/transactions'){if(!['super_admin','treasurer','president'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูรายการการเงินทั้งหมด'},403);const rows=await env.DB.prepare("SELECT t.*,a.bank_name,COALESCE((SELECT json_group_array(json_object('id',fa.id,'name',fa.file_name)) FROM file_attachments fa WHERE fa.entity_type='transaction' AND fa.entity_id=t.id AND fa.field='proof'),'[]') extra_proofs FROM transactions t JOIN bank_accounts a ON a.id=t.account_id ORDER BY t.transaction_date DESC,t.created_at DESC LIMIT 200").all();return json({items:rows.results||[]})}
@@ -2363,7 +2362,6 @@ if(url.pathname==='/api/transactions'&&request.method==='DELETE'){
  await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(id).run();
  await env.DB.prepare("DELETE FROM audit_logs WHERE entity='transaction' AND entity_id=?").bind(id).run();
  const account=await env.DB.prepare('SELECT bank_name,purpose FROM bank_accounts WHERE id=?').bind(row.account_id).first();
- emitFinanceCard(env,ctx,'มีการลบรายการธุรกรรม',row.description,[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ประเภท',value:row.type==='income'?'รายรับ':row.type==='expense'?'รายจ่าย':'เงินสมทบ'},{label:'จำนวนเงินที่ลบ',value:chatAmount(row.amount)},{label:'บัญชี',value:(account?.bank_name||'')+' — '+(account?.purpose||'')},{label:'วันที่รายการ',value:row.transaction_date},{label:'รายการเชื่อมโยงที่ลบ',value:relatedRequests.length+' คำขอเบิกจ่าย'}],'#d93025');
  return json({ok:true,linked_reimbursements_removed:relatedRequests.length});
 }
 if(url.pathname==='/api/transactions'&&request.method==='POST'){
@@ -2774,7 +2772,6 @@ if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
   env.DB.prepare("DELETE FROM audit_logs WHERE entity='reimbursement' AND entity_id=?").bind(id),
   env.DB.prepare('DELETE FROM reimbursement_requests WHERE id=?').bind(id)
  ]);
- emitFinanceCard(env,ctx,'มีการลบคำขอเบิกจ่าย',r.purpose,[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'ผู้ขอเบิก',value:requesterInfo?.display_name||requesterInfo?.username||r.requester_id},{label:'ผู้รับเงิน',value:r.recipient_name||'ไม่ระบุ'},{label:'จำนวนเงิน',value:chatAmount(r.amount)},{label:'แหล่งเงิน',value:sourceInfo?sourceInfo.bank_name+' — '+sourceInfo.purpose:'ไม่ระบุ'},{label:'สถานะก่อนลบ',value:r.status},{label:'ประวัติการโอนที่ลบ',value:transactionIds.length+' รายการ'}],'#d93025');
  return json({ok:true});
 }
 const reimbursementProof=url.pathname.match(/^\/api\/reimbursements\/proof\/([a-f0-9-]+)$/i);
