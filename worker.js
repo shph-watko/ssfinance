@@ -1935,6 +1935,61 @@ if(url.pathname==='/api/login'&&request.method==='POST'){
 }
 if(url.pathname==='/api/logout'&&request.method==='POST'){const u=await userFor(request,env);const c=request.headers.get('Cookie')||'';const t=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(t)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(t)).run();return new Response('{}',{headers:{'content-type':'application/json','set-cookie':COOKIE+'=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'}})}
 const u=await userFor(request,env);if(!u)return json({message:'กรุณาเข้าสู่ระบบใหม่อีกครั้ง'},401);
+const currentMaintenance=await maintenanceConfig(env);
+if(maintenanceIsActive(currentMaintenance)&&!u.is_developer)return json({message:'ระบบกำลังปิดปรับปรุง กรุณากลับมาใช้งานตามเวลาที่กำหนด'},503);
+if(url.pathname==='/api/releases/status'&&request.method==='GET')return json(await releaseStatus(env,u));
+if(url.pathname==='/api/releases/apply'&&request.method==='POST'){
+ const values=await request.json().catch(()=>({})),version=String(values.version||''),state=await releaseStatus(env,u);
+ if(!state.available||!state.can_update||state.version!==version)return json({message:'สิทธิ์ของคุณยังไม่ถึงลำดับการอัปเดต หรือมีการเปลี่ยนเวอร์ชันแล้ว กรุณาตรวจสอบอีกครั้ง'},409);
+ await env.DB.prepare('INSERT INTO developer_user_versions(user_id,version,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,updated_at=CURRENT_TIMESTAMP').bind(u.id,version).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','developer_release',version,JSON.stringify({role:u.role})).run();
+ return json({ok:true,version});
+}
+if(url.pathname.startsWith('/api/developer/')){
+ if(!u.is_developer)return json({message:'เมนูนี้สำหรับนักพัฒนาเท่านั้น'},403);
+ if(url.pathname==='/api/developer/maintenance'&&request.method==='GET'){
+  const m=await maintenanceConfig(env);
+  return json({maintenance:{enabled:!!Number(m.enabled),start_at:m.start_at||null,end_at:m.end_at||null,no_end:!!Number(m.no_end),image_url:m.image_key?'/api/maintenance/image?v='+encodeURIComponent(String(m.updated_at||Date.now())):null,updated_at:m.updated_at||null},active:maintenanceIsActive(m)});
+ }
+ if(url.pathname==='/api/developer/maintenance'&&request.method==='POST'){
+  const values=await request.json().catch(()=>({})),enabled=values.enabled?1:0,noEnd=values.no_end?1:0,startAt=Number(values.start_at),endAt=noEnd?null:Number(values.end_at);
+  if(!Number.isFinite(startAt)||startAt<0||(!noEnd&&(!Number.isFinite(endAt)||endAt<=startAt)))return json({message:'กรุณาระบุเวลาเริ่มต้นและเวลาสิ้นสุดให้ถูกต้อง'},400);
+  await env.DB.prepare("INSERT INTO system_maintenance(id,enabled,start_at,end_at,no_end,updated_by,updated_at) VALUES(1,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,start_at=excluded.start_at,end_at=excluded.end_at,no_end=excluded.no_end,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP").bind(enabled,startAt,endAt,noEnd,u.id).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','system_maintenance',JSON.stringify({enabled,start_at:startAt,end_at:endAt,no_end:!!noEnd})).run();
+  return json({ok:true,active:maintenanceIsActive(await maintenanceConfig(env))});
+ }
+ if(url.pathname==='/api/developer/maintenance/image'&&request.method==='POST'){
+  const form=await request.formData(),file=form.get('image');
+  if(!file||typeof file.arrayBuffer!=='function'||!file.size)return json({message:'กรุณาเลือกภาพปิดปรับปรุง'},400);
+  if(file.size>5*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return json({message:'ภาพต้องเป็น PNG, JPG หรือ WebP และมีขนาดไม่เกิน 5 MB'},400);
+  const signature=new Uint8Array(await file.slice(0,12).arrayBuffer());
+  const valid=file.type==='image/png'?signature[0]===137&&signature[1]===80&&signature[2]===78&&signature[3]===71:file.type==='image/jpeg'?signature[0]===255&&signature[1]===216&&signature[2]===255:String.fromCharCode(...signature.slice(0,4))==='RIFF'&&String.fromCharCode(...signature.slice(8,12))==='WEBP';
+  if(!valid)return json({message:'รูปภาพไม่ตรงกับชนิดไฟล์ที่ระบุ'},400);
+  const extension=file.type==='image/png'?'png':file.type==='image/jpeg'?'jpg':'webp',key='maintenance/images/'+crypto.randomUUID()+'.'+extension;
+  await env.FILES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:'private, no-store'}});
+  await env.DB.prepare("INSERT INTO system_maintenance(id,enabled,start_at,end_at,no_end,image_key,image_type,updated_by,updated_at) VALUES(1,0,0,NULL,0,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET image_key=excluded.image_key,image_type=excluded.image_type,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP").bind(key,file.type,u.id).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'upload','maintenance_image',JSON.stringify({content_type:file.type,size:file.size})).run();
+  return json({ok:true,image_url:'/api/maintenance/image?v='+Date.now()});
+ }
+ if(url.pathname==='/api/developer/releases'&&request.method==='GET'){
+  const rows=await env.DB.prepare('SELECT version,description,created_at,CAST(strftime("%s",created_at) AS INTEGER)*1000 AS created_at_ms,active FROM developer_releases WHERE version<>"legacy" ORDER BY created_at DESC LIMIT 50').all();
+  return json({items:rows.results||[]});
+ }
+ if(url.pathname==='/api/developer/releases/publish'&&request.method==='POST'){
+  const values=await request.json().catch(()=>({})),version=String(values.version||'').trim(),description=String(values.description||'').trim(),priorityRole=String(values.priority_role||'');
+  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(version))return json({message:'เวอร์ชันต้องใช้ตัวอักษรอังกฤษ ตัวเลข จุด ขีดกลาง หรือขีดล่าง ความยาวไม่เกิน 32 ตัว'},400);
+  if(!description||description.length>4000)return json({message:'กรุณากรอกคำอธิบายไม่เกิน 4,000 ตัวอักษร'},400);
+  if(!DEVELOPER_ROLES.includes(priorityRole))return json({message:'กรุณาเลือกสิทธิ์ที่จะได้รับการอัปเดตก่อน'},400);
+  if(await env.DB.prepare('SELECT version FROM developer_releases WHERE version=?').bind(version).first())return json({message:'มีเวอร์ชันนี้ในประวัติแล้ว กรุณาใช้เลขเวอร์ชันใหม่'},409);
+  const snapshotKey='app-releases/'+version+'/index.html';
+  await env.FILES.put(snapshotKey,html,{httpMetadata:{contentType:'text/html; charset=utf-8',cacheControl:'private, no-store'}});
+  const orderedRoles=[priorityRole,...DEVELOPER_ROLES.filter(role=>role!==priorityRole)];
+  const statements=[env.DB.prepare('UPDATE developer_releases SET active=0 WHERE active=1'),env.DB.prepare('INSERT INTO developer_releases(version,description,snapshot_key,created_by,active) VALUES(?,?,?,?,1)').bind(version,description,snapshotKey,u.id),...orderedRoles.map((role,index)=>env.DB.prepare('INSERT INTO developer_release_targets(version,role,priority_order) VALUES(?,?,?)').bind(version,role,index+1)),env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','developer_release',version,JSON.stringify({description,priority_role:priorityRole,role_order:orderedRoles}))];
+  await env.DB.batch(statements);
+  return json({ok:true,version,priority_role:priorityRole,role_order:orderedRoles});
+ }
+ return json({message:'ไม่พบรายการนักพัฒนา'},404);
+}
 if(url.pathname==='/api/google-chat/oauth/start'&&request.method==='GET'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่เชื่อมต่อ Google ได้'},403);
  const clientId=String(env.GOOGLE_CHAT_OAUTH_CLIENT_ID||''),clientSecret=String(env.GOOGLE_CHAT_OAUTH_CLIENT_SECRET||'');if(!clientId||!clientSecret)return json({message:'กรุณาตั้งค่า GOOGLE_CHAT_OAUTH_CLIENT_ID และ GOOGLE_CHAT_OAUTH_CLIENT_SECRET ใน Cloudflare ก่อน'},400);
@@ -2094,7 +2149,7 @@ if(announcementReadMatch&&request.method==='POST'){await env.DB.prepare('INSERT 
 if(url.pathname==='/api/announcements'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์จัดการประกาศ'},403);const v=await request.json();await env.DB.prepare('UPDATE system_announcements SET active=0 WHERE id=?').bind(String(v.id||'')).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'archive','announcement',String(v.id||'')).run();return json({ok:true});
 }
-if(url.pathname==='/api/me')return json({user:{username:u.username,display_name:u.display_name,student_id:u.student_id||null,role:u.role,role_label:roleLabels[u.role]||u.role}});
+if(url.pathname==='/api/me')return json({user:{username:u.username,display_name:u.display_name,student_id:u.student_id||null,role:u.role,is_developer:!!u.is_developer,role_label:u.is_developer?'นักพัฒนา':roleLabels[u.role]||u.role}});
 if(url.pathname==='/api/accounts'&&request.method==='GET'){
  const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543)));
  const safeYear=Number.isInteger(activeYear)&&activeYear>=2400&&activeYear<=2700?activeYear:new Date().getFullYear()+543;
@@ -2240,12 +2295,13 @@ if(url.pathname==='/api/members/import'&&request.method==='POST'){
 }
 if(url.pathname==='/api/members'&&request.method==='GET'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูข้อมูลสมาชิก'},403);
- const rows=await env.DB.prepare('SELECT id,username,student_id,display_name,role,active,created_at FROM users WHERE active=1 ORDER BY role,display_name').all();
+ const rows=await env.DB.prepare('SELECT u.id,u.username,u.student_id,u.display_name,u.role,u.active,u.created_at,EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AS is_developer FROM users u WHERE u.active=1 ORDER BY u.role,u.display_name').all();
  return json({items:rows.results||[]});
 }if(url.pathname==='/api/members'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบบัญชีได้'},403);
  const v=await request.json(),id=String(v.id||''),target=await env.DB.prepare('SELECT id,username,display_name,role,active FROM users WHERE id=?').bind(id).first();
  if(!target)return json({message:'ไม่พบบัญชีสมาชิก'},404);
+ if(await env.DB.prepare('SELECT user_id FROM developer_accounts WHERE user_id=?').bind(id).first())return json({message:'ไม่สามารถแก้ไขหรือลบบัญชีนักพัฒนาได้จากเมนูสมาชิก'},403);
  if(target.id===u.id)return json({message:'ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้'},400);
  if(target.role==='super_admin'&&target.active){const count=await env.DB.prepare("SELECT COUNT(*) total FROM users WHERE role='super_admin' AND active=1").first();if(Number(count?.total||0)<=1)return json({message:'ต้องมีผู้ดูแลระบบสูงสุดที่ใช้งานได้อย่างน้อยหนึ่งบัญชี'},400)}
  await env.DB.batch([env.DB.prepare('UPDATE users SET active=0 WHERE id=?').bind(id),env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id)]);
@@ -2270,6 +2326,7 @@ if(url.pathname==='/api/members/password'&&request.method==='POST'){
  const v=await request.json(),id=String(v.user_id||''),password=String(v.password||'');
  if(password.length<10||password.length>128)return json({message:'รหัสผ่านต้องมีความยาว 10–128 ตัวอักษร'},400);
  const target=await env.DB.prepare('SELECT id,username,display_name,active FROM users WHERE id=?').bind(id).first();
+ if(await env.DB.prepare('SELECT user_id FROM developer_accounts WHERE user_id=?').bind(id).first())return json({message:'ไม่สามารถเปลี่ยนรหัสผ่านนักพัฒนาจากเมนูสมาชิกได้'},403);
  if(!target||!target.active)return json({message:'ไม่พบบัญชีผู้ใช้ที่กำลังใช้งาน'},404);
  const salt=crypto.randomUUID().replaceAll('-',''),hash=await passwordHash(password,salt);
  const passwordHashValue=salt+String.fromCharCode(36)+hash;
@@ -2287,6 +2344,7 @@ if(url.pathname==='/api/members/role'&&request.method==='POST'){
  const v=await request.json(),id=String(v.user_id||''),role=String(v.role||''),loginId=String(v.login_id||'').trim(),target=await env.DB.prepare('SELECT id,username,student_id,role FROM users WHERE id=?').bind(id).first();
  const allowed=['super_admin','president','vice_president','treasurer','member'];
  if(!target||!allowed.includes(role)||!loginId)return json({message:'กรุณาตรวจสอบข้อมูลผู้ใช้งาน'},400);
+ if(await env.DB.prepare('SELECT user_id FROM developer_accounts WHERE user_id=?').bind(id).first())return json({message:'ไม่สามารถเปลี่ยนสิทธิ์หรือชื่อบัญชีนักพัฒนาได้จากเมนูสมาชิก'},403);
  if(target.id===u.id&&role!=='super_admin')return json({message:'ไม่สามารถลดสิทธิ์บัญชีที่กำลังใช้งานได้'},400);
  if(target.role==='super_admin'&&role!=='super_admin'){const count=await env.DB.prepare("SELECT COUNT(*) n FROM users WHERE role='super_admin' AND active=1").first();if(Number(count?.n||0)<=1)return json({message:'ต้องมีผู้ดูแลระบบสูงสุดอย่างน้อยหนึ่งบัญชี'},400);}
  const username=loginId,studentId=role==='member'?loginId:null,duplicate=await env.DB.prepare('SELECT id FROM users WHERE username=? AND id<>?').bind(username,id).first();
