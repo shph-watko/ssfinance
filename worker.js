@@ -2425,7 +2425,7 @@ if(url.pathname==='/api/members/import'&&request.method==='POST'){
 }
 if(url.pathname==='/api/members'&&request.method==='GET'){
  if(!['super_admin','president','vice_president','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ดูข้อมูลสมาชิก'},403);
- const rows=await env.DB.prepare('SELECT u.id,u.username,u.student_id,u.display_name,u.role,u.active,u.created_at,EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AS is_developer FROM users u WHERE u.active=1 ORDER BY u.role,u.display_name').all();
+ const rows=await env.DB.prepare('SELECT u.id,u.username,u.student_id,u.display_name,u.role,u.active,u.created_at,0 AS is_developer FROM users u WHERE u.active=1 AND NOT EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) ORDER BY u.role,u.display_name').all();
  return json({items:rows.results||[]});
 }if(url.pathname==='/api/members'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบบัญชีได้'},403);
