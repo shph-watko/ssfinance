@@ -2883,4 +2883,13 @@ if(url.pathname==='/api/audit'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT a.*,u.username,u.display_name FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 300').all();return json({items:rows.results||[]});
 }
 
-return json({message:'ไม่พบรายการที่ร้องขอ'},404)}const accept=request.headers.get('Accept')||'';if(accept.includes('text/html')||url.pathname==='/')return new Response(html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate'}});return new Response('Not found',{status:404})}catch(e){console.error('SSFinance runtime error',{path:new URL(request.url).pathname,name:e?.name,message:e?.message,stack:e?.stack});return json({message:'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้'},500)}}};
+return json({message:'ไม่พบรายการที่ร้องขอ'},404)}
+const accept=request.headers.get('Accept')||'';
+if(accept.includes('text/html')||url.pathname==='/'){
+ const sessionUser=await userFor(request,env),m=await maintenanceConfig(env);
+ if(maintenanceIsActive(m)&&!sessionUser?.is_developer)return new Response(maintenancePage(html,m),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}});
+ if(sessionUser?.is_developer)return new Response(withReleasePrompt(html),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}});
+ if(sessionUser){const assignedHtml=await userReleaseHtml(env,sessionUser);return new Response(withReleasePrompt(assignedHtml),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}})}
+ return new Response(withReleasePrompt(html),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}});
+}
+return new Response('Not found',{status:404})}catch(e){console.error('SSFinance runtime error',{path:new URL(request.url).pathname,name:e?.name,message:e?.message,stack:e?.stack});return json({message:'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้'},500)}}};
