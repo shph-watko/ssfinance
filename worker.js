@@ -3054,7 +3054,7 @@ if(url.pathname==='/api/audit'&&request.method==='DELETE'){
 }
 if(url.pathname==='/api/audit'&&request.method==='GET'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดูประวัติระบบ'},403);
- const rows=await env.DB.prepare('SELECT a.*,u.username,u.display_name FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE NOT EXISTS (SELECT 1 FROM developer_accounts da WHERE da.user_id=a.user_id) ORDER BY a.created_at DESC LIMIT 300').all();return json({items:rows.results||[]});
+ const rows=await env.DB.prepare('SELECT a.*,u.username,u.display_name FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE NOT EXISTS (SELECT 1 FROM developer_accounts da WHERE da.user_id=a.user_id) AND COALESCE(a.entity,'') NOT IN ('developer_release','system_maintenance','maintenance_image') ORDER BY a.created_at DESC LIMIT 300').all();return json({items:rows.results||[]});
 }
 
 return json({message:'ไม่พบรายการที่ร้องขอ'},404)}
