@@ -2434,16 +2434,17 @@ if(url.pathname==='/api/members'&&request.method==='GET'){
  if(await env.DB.prepare('SELECT user_id FROM developer_accounts WHERE user_id=?').bind(id).first())return json({message:'ไม่สามารถลบบัญชีนักพัฒนาได้จากเมนูสมาชิก'},403);
  if(target.id===u.id)return json({message:'ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้'},400);
  if(target.role!=='member')return json({message:'การลบถาวรจากเมนูนี้รองรับเฉพาะบัญชีสมาชิกทั่วไป'},400);
- const [paymentFiles,reimbursementFiles,documentFiles,attachmentFiles]=await Promise.all([
+ const [paymentFiles,reimbursementFiles,documentFiles,documentIds,attachmentFiles]=await Promise.all([
   env.DB.prepare('SELECT proof_key FROM contribution_payments WHERE user_id=? AND proof_key IS NOT NULL').bind(id).all(),
   env.DB.prepare('SELECT proof_key,payment_proof_key FROM reimbursement_requests WHERE requester_id=?').bind(id).all(),
   env.DB.prepare('SELECT object_key FROM documents WHERE uploaded_by=?').bind(id).all(),
+  env.DB.prepare('SELECT id FROM documents WHERE uploaded_by=?').bind(id).all(),
   env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_id=? OR entity_id IN (SELECT id FROM contribution_payments WHERE user_id=?) OR entity_id IN (SELECT id FROM reimbursement_requests WHERE requester_id=?)").bind(id,id,id).all()
  ]);
  const objectKeys=[...(paymentFiles.results||[]).map(x=>x.proof_key),...(reimbursementFiles.results||[]).flatMap(x=>[x.proof_key,x.payment_proof_key]),...(documentFiles.results||[]).map(x=>x.object_key),...(attachmentFiles.results||[]).map(x=>x.object_key)].filter(Boolean);
  const paymentIds=await env.DB.prepare('SELECT id FROM contribution_payments WHERE user_id=?').bind(id).all();
  const reimbursementIds=await env.DB.prepare('SELECT id FROM reimbursement_requests WHERE requester_id=?').bind(id).all();
- const attachmentIds=[id,...(paymentIds.results||[]).map(x=>x.id),...(reimbursementIds.results||[]).map(x=>x.id)];
+ const attachmentIds=[id,...(paymentIds.results||[]).map(x=>x.id),...(reimbursementIds.results||[]).map(x=>x.id),...(documentIds.results||[]).map(x=>x.id)];
  if(env.FILES&&objectKeys.length){for(let i=0;i<objectKeys.length;i+=100)await env.FILES.delete(objectKeys.slice(i,i+100));}
  const statements=[
   ...attachmentIds.map(entityId=>env.DB.prepare('DELETE FROM file_attachments WHERE entity_id=?').bind(entityId)),
@@ -2452,7 +2453,7 @@ if(url.pathname==='/api/members'&&request.method==='GET'){
   env.DB.prepare('DELETE FROM contribution_payments WHERE user_id=?').bind(id),
   env.DB.prepare('DELETE FROM contribution_period_exclusions WHERE user_id=?').bind(id),
   env.DB.prepare('DELETE FROM contribution_reminder_log WHERE user_id=?').bind(id),
-  env.DB.prepare('DELETE FROM reimbursement_approvals WHERE actor_id=?').bind(id),
+  env.DB.prepare('DELETE FROM reimbursement_approvals WHERE actor_id=? OR request_id IN (SELECT id FROM reimbursement_requests WHERE requester_id=?)').bind(id,id),
   env.DB.prepare('DELETE FROM reimbursement_requests WHERE requester_id=?').bind(id),
   env.DB.prepare('DELETE FROM transactions WHERE created_by=?').bind(id),
   env.DB.prepare('DELETE FROM documents WHERE uploaded_by=?').bind(id),
