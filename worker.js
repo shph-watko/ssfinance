@@ -2528,7 +2528,7 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
  const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first(),late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
  await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,dueAt,amount,late,u.id).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
- notifyGoogleChat(env,ctx,{mode:'card',title:'กำหนดรอบเงินสมทบใหม่',subtitle:String(v.title).trim(),fields:[{label:'เงินสมทบต่อคน',value:chatAmount(amount)},{label:'กำหนดชำระ',value:dueAt},{label:'ค่าปรับ',value:chatAmount(late)+' ต่อวัน'}],color:'#1a73e8'});
+ notifyGoogleChat(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/contributions/member-debt'&&request.method==='DELETE'){
