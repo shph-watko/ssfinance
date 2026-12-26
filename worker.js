@@ -537,8 +537,8 @@ async function renderMembers(){
  });
  document.querySelectorAll('[data-member-delete]').forEach(button=>button.onclick=async()=>{
   const x=(d.items||[]).find(item=>item.id===button.dataset.memberDelete);if(!x)return;
-  const ok=await Swal.fire({icon:'warning',title:'ยืนยันการลบบัญชีสมาชิก',html:'บัญชี <b>'+esc(x.display_name)+'</b> จะไม่สามารถเข้าสู่ระบบได้อีก ระบบจะคงรายการทางการเงินและประวัติที่อ้างอิงบัญชีนี้ไว้เพื่อรักษาความถูกต้องของข้อมูล',showCancelButton:true,confirmButtonText:'ลบบัญชีสมาชิก',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(r=>r.isConfirmed);
-  if(!ok)return;try{await api('/members',{method:'DELETE',body:JSON.stringify({id:x.id})});notify('ลบบัญชีสมาชิกเรียบร้อยแล้ว');renderMembers()}catch(error){notify(error.message||'ไม่สามารถลบบัญชีได้','error')}
+  const ok=await Swal.fire({icon:'warning',title:'ยืนยันการลบบัญชีสมาชิก',html:'บัญชี <b>'+esc(x.display_name)+'</b> และข้อมูลทั้งหมดที่ผูกกับสมาชิกนี้ เช่น ประวัติเงินสมทบ หลักฐาน การแจ้งเตือน และประวัติส่วนตัว จะถูกลบออกจากระบบอย่างถาวร ไม่สามารถกู้คืนได้',showCancelButton:true,confirmButtonText:'ลบบัญชีสมาชิก',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(r=>r.isConfirmed);
+  if(!ok)return;try{await api('/members',{method:'DELETE',body:JSON.stringify({id:x.id})});notify('ลบสมาชิกและข้อมูลที่เกี่ยวข้องถาวรเรียบร้อยแล้ว');renderMembers()}catch(error){notify(error.message||'ไม่สามารถลบบัญชีได้','error')}
  });
  document.querySelectorAll('[data-role-save]').forEach(button=>button.onclick=async()=>{const id=button.dataset.roleSave,select=document.querySelector('[data-role-select="'+id+'"]'),loginInput=document.querySelector('[data-login-id="'+id+'"]');if(!select||!loginInput)return;button.disabled=true;try{await api('/members/role',{method:'POST',body:JSON.stringify({user_id:id,role:select.value,login_id:loginInput.value})});notify('ปรับปรุงสิทธิ์และรหัสเข้าใช้งานเรียบร้อยแล้ว');renderMembers()}catch(err){notify(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้','error')}finally{button.disabled=false}});
 }
@@ -2431,14 +2431,43 @@ if(url.pathname==='/api/members'&&request.method==='GET'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบบัญชีได้'},403);
  const v=await request.json(),id=String(v.id||''),target=await env.DB.prepare('SELECT id,username,display_name,role,active FROM users WHERE id=?').bind(id).first();
  if(!target)return json({message:'ไม่พบบัญชีสมาชิก'},404);
- if(await env.DB.prepare('SELECT user_id FROM developer_accounts WHERE user_id=?').bind(id).first())return json({message:'ไม่สามารถแก้ไขหรือลบบัญชีนักพัฒนาได้จากเมนูสมาชิก'},403);
+ if(await env.DB.prepare('SELECT user_id FROM developer_accounts WHERE user_id=?').bind(id).first())return json({message:'ไม่สามารถลบบัญชีนักพัฒนาได้จากเมนูสมาชิก'},403);
  if(target.id===u.id)return json({message:'ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้'},400);
- if(target.role==='super_admin'&&target.active){const count=await env.DB.prepare("SELECT COUNT(*) total FROM users WHERE role='super_admin' AND active=1").first();if(Number(count?.total||0)<=1)return json({message:'ต้องมีผู้ดูแลระบบสูงสุดที่ใช้งานได้อย่างน้อยหนึ่งบัญชี'},400)}
- await env.DB.batch([env.DB.prepare('UPDATE users SET active=0 WHERE id=?').bind(id),env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id)]);
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'delete_access','user',id,JSON.stringify({username:target.username,display_name:target.display_name,retained_financial_history:true})).run();
- return json({ok:true,deleted_access:true});
+ if(target.role!=='member')return json({message:'การลบถาวรจากเมนูนี้รองรับเฉพาะบัญชีสมาชิกทั่วไป'},400);
+ const [paymentFiles,reimbursementFiles,documentFiles,attachmentFiles]=await Promise.all([
+  env.DB.prepare('SELECT proof_key FROM contribution_payments WHERE user_id=? AND proof_key IS NOT NULL').bind(id).all(),
+  env.DB.prepare('SELECT proof_key,payment_proof_key FROM reimbursement_requests WHERE requester_id=?').bind(id).all(),
+  env.DB.prepare('SELECT object_key FROM documents WHERE uploaded_by=?').bind(id).all(),
+  env.DB.prepare("SELECT object_key FROM file_attachments WHERE entity_id=? OR entity_id IN (SELECT id FROM contribution_payments WHERE user_id=?) OR entity_id IN (SELECT id FROM reimbursement_requests WHERE requester_id=?)").bind(id,id,id).all()
+ ]);
+ const objectKeys=[...(paymentFiles.results||[]).map(x=>x.proof_key),...(reimbursementFiles.results||[]).flatMap(x=>[x.proof_key,x.payment_proof_key]),...(documentFiles.results||[]).map(x=>x.object_key),...(attachmentFiles.results||[]).map(x=>x.object_key)].filter(Boolean);
+ const paymentIds=await env.DB.prepare('SELECT id FROM contribution_payments WHERE user_id=?').bind(id).all();
+ const reimbursementIds=await env.DB.prepare('SELECT id FROM reimbursement_requests WHERE requester_id=?').bind(id).all();
+ const attachmentIds=[id,...(paymentIds.results||[]).map(x=>x.id),...(reimbursementIds.results||[]).map(x=>x.id)];
+ if(env.FILES&&objectKeys.length){for(let i=0;i<objectKeys.length;i+=100)await env.FILES.delete(objectKeys.slice(i,i+100));}
+ const statements=[
+  ...attachmentIds.map(entityId=>env.DB.prepare('DELETE FROM file_attachments WHERE entity_id=?').bind(entityId)),
+  env.DB.prepare('DELETE FROM announcement_reads WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM announcement_recipients WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM contribution_payments WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM contribution_period_exclusions WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM contribution_reminder_log WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM reimbursement_approvals WHERE actor_id=?').bind(id),
+  env.DB.prepare('DELETE FROM reimbursement_requests WHERE requester_id=?').bind(id),
+  env.DB.prepare('DELETE FROM transactions WHERE created_by=?').bind(id),
+  env.DB.prepare('DELETE FROM documents WHERE uploaded_by=?').bind(id),
+  env.DB.prepare('DELETE FROM notifications WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM user_notification_preferences WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM user_year_updates WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM developer_user_versions WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM audit_logs WHERE user_id=?').bind(id),
+  env.DB.prepare('DELETE FROM users WHERE id=?').bind(id)
+ ];
+ await env.DB.batch(statements);
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'delete','user',id,JSON.stringify({username:target.username,display_name:target.display_name,permanently_deleted:true,related_data_removed:true})).run();
+ return json({ok:true,deleted:true,permanent:true});
 }
-
 if(url.pathname==='/api/members'&&request.method==='POST'){
  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์เพิ่มผู้ใช้งาน'},403);
  const v=await request.json(),name=String(v.display_name||'').trim(),pw=String(v.password||''),role=String(v.role||'member'),student=String(v.student_id||'').trim(),adminUsername=String(v.username||'').trim();
