@@ -2566,37 +2566,35 @@ if(url.pathname==='/api/contributions/period'&&request.method==='DELETE'){
  return json({ok:true,period_id:id,payments_removed:removed.payments,transactions_removed:removed.transactions});
 }
 if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
- if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบประวัติเงินสมทบได้'},403);
- const v=await request.json(),id=String(v.id||''),payment=await env.DB.prepare('SELECT id,period_id,user_id,amount,proof_key,status FROM contribution_payments WHERE id=?').bind(id).first();
- if(!payment)return json({message:'ไม่พบประวัติเงินสมทบ'},404);
- const paymentMember=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(payment.user_id).first();
- const paymentPeriod=await env.DB.prepare('SELECT title FROM contribution_periods WHERE id=?').bind(payment.period_id).first();
- if(payment.proof_key)try{await env.FILES.delete(payment.proof_key)}catch(_){}
- const transactions=await env.DB.prepare("SELECT id,proof_key FROM transactions WHERE type='contribution' AND description=?").bind('เงินสมทบสาขา '+id).all();
- for(const tx of transactions.results||[]){if(tx.proof_key&&tx.proof_key!==payment.proof_key)try{await env.FILES.delete(tx.proof_key)}catch(_){}await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(tx.id).run();}
- await env.DB.batch([
-  env.DB.prepare("DELETE FROM audit_logs WHERE entity='contribution_payment' AND entity_id=?").bind(id),
-  env.DB.prepare('DELETE FROM contribution_payments WHERE id=?').bind(id)
- ]);
- emitFinanceCard(env,ctx,'มีการลบประวัติเงินสมทบ',paymentPeriod?.title||'เงินสมทบสาขา',[{label:'ผู้ดำเนินการ',value:u.display_name||u.username},{label:'สมาชิก',value:paymentMember?.display_name||paymentMember?.username||'สมาชิก'},{label:'จำนวนเงินที่ลบ',value:chatAmount(payment.amount)},{label:'สถานะเดิม',value:payment.status==='approved'?'ยืนยันแล้ว':payment.status==='pending'?'รอตรวจสอบ':'ไม่อนุมัติ'}],'#d93025');
- return json({ok:true});
+ if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบรายการเงินสมทบได้'},403);
+ const v=await request.json().catch(()=>({})),id=String(v.id||''),payment=await env.DB.prepare('SELECT id,period_id,user_id FROM contribution_payments WHERE id=?').bind(id).first();
+ if(!payment)return json({message:'ไม่พบรายการเงินสมทบ'},404);
+ const related=await env.DB.prepare('SELECT * FROM contribution_payments WHERE period_id=? AND user_id=?').bind(payment.period_id,payment.user_id).all(),paymentRows=related.results||[];
+ await env.DB.batch([env.DB.prepare('INSERT OR IGNORE INTO contribution_period_exclusions(period_id,user_id) VALUES(?,?)').bind(payment.period_id,payment.user_id),env.DB.prepare('DELETE FROM contribution_reminder_log WHERE period_id=? AND user_id=?').bind(payment.period_id,payment.user_id)]);
+ const removed=await hardDeleteContributionPayments(env,paymentRows);
+ await env.DB.prepare("DELETE FROM notifications WHERE user_id=? AND title IN ('แจ้งเตือนเงินสมทบค้างชำระ','ผลการตรวจสอบเงินสมทบ','หลักฐานเงินสมทบต้องแก้ไข')").bind(payment.user_id).run();
+ return json({ok:true,payments_removed:removed.payments,transactions_removed:removed.transactions});
 }
+
 if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
- const form=await request.formData(),periodId=String(form.get('period_id')||''),amount=Math.round(Number(form.get('amount'))*100),file=form.get('proof');
- if(!periodId||!Number.isSafeInteger(amount)||amount<=0||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาตรวจสอบจำนวนเงินและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
+ const form=await request.formData(),periodId=String(form.get('period_id')||''),file=form.get('proof');
+ if(!periodId||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาเลือกรอบเงินสมทบและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
+ const excluded=await env.DB.prepare('SELECT 1 FROM contribution_period_exclusions WHERE period_id=? AND user_id=?').bind(periodId,u.id).first();if(excluded)return json({message:'รอบเงินสมทบนี้ถูกลบออกจากยอดที่ต้องชำระแล้ว'},409);
+ const configured=await env.DB.prepare("SELECT a.id FROM bank_accounts a JOIN settings s ON s.value=a.id WHERE s.key='contribution_bank_account_id' AND a.active=1").first();if(!configured)return json({message:'ผู้ดูแลระบบยังไม่ได้กำหนดบัญชีรับโอนเงินสมทบ'},409);
  if(u.role==='member'){const member=await env.DB.prepare('SELECT created_at FROM users WHERE id=?').bind(u.id).first(),memberSince=dbUtcToBangkokDate(member?.created_at);if(memberSince&&String(period.week_start)<memberSince)return json({message:'สมาชิกต้องเริ่มชำระเงินสมทบตั้งแต่สัปดาห์ที่สมัครเข้าระบบเป็นต้นไป'},403)}
  const existing=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(periodId,u.id).all();
- const debt=await ensureContributionSettledAt(env,period,u.id,existing.results||[],isoBangkokDay()),payable=Math.max(0,debt.totalDue-debt.pending);
- if(amount>payable)return json({message:'จำนวนเงินเกินยอดที่ต้องชำระคงเหลือ รวมค่าปรับสะสม '+chatAmount(debt.feeDue)},400);
+ const debt=await ensureContributionSettledAt(env,period,u.id,existing.results||[],isoBangkokDay()),amount=Math.max(0,debt.totalDue-debt.pending);
+ if(!Number.isSafeInteger(amount)||amount<=0)return json({message:'ไม่มียอดเงินที่ต้องชำระเพิ่มเติมในรอบนี้'},409);
  const id=crypto.randomUUID(),ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='contributions/'+new Date().getFullYear()+'/'+id+'.'+ext;
  await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
- await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status) VALUES(?,?,?,?,?,?)').bind(id,periodId,u.id,amount,key,'pending').run();
+ try{await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status) VALUES(?,?,?,?,?,?)').bind(id,periodId,u.id,amount,key,'pending').run()}
+ catch(error){try{await env.FILES.delete(key)}catch(_){}throw error}
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีรายการเงินสมทบส่งตรวจสอบ','มีสมาชิกส่งรายการชำระเงินสมทบ').run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id,JSON.stringify({period_id:periodId,amount,fee_due_at_submission:debt.feeDue})).run();
  const member=await env.DB.prepare('SELECT display_name FROM users WHERE id=?').bind(u.id).first();
  notifyGoogleChat(env,ctx,{mode:'card',title:'สมาชิกส่งหลักฐานเงินสมทบ',subtitle:period.title,fields:[{label:'สมาชิก',value:member?.display_name||u.username},{label:'ยอดที่ส่งตรวจสอบ',value:chatAmount(amount)},{label:'ค่าปรับคงค้างปัจจุบัน',value:chatAmount(debt.feeDue)},{label:'สถานะ',value:'รอเหรัญญิกตรวจสอบ'}],color:'#1a73e8'});
- return json({ok:true,id});
+ return json({ok:true,id,amount});
 }
 const contributionProof=url.pathname.match(/^\/api\/contributions\/proof\/([a-f0-9-]+)$/i);
 if(contributionProof&&request.method==='GET'){
@@ -2626,7 +2624,8 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  const member=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(p.user_id).first();
  let debt=null,creditAccount=null,creditBalance=null;
  if(v.status==='approved'){
-  const account=await env.DB.prepare("SELECT id,bank_name,purpose,opening_balance FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
+  const selectedAccount=await env.DB.prepare("SELECT value FROM settings WHERE key='contribution_bank_account_id'").first();
+  const account=selectedAccount?.value?await env.DB.prepare('SELECT id,bank_name,purpose,opening_balance FROM bank_accounts WHERE id=? AND active=1').bind(selectedAccount.value).first():await env.DB.prepare("SELECT id,bank_name,purpose,opening_balance FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
   creditAccount=account||null;
   if(account){
    await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,isoBangkokDay(),u.id,p.proof_key).run();
