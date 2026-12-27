@@ -2655,10 +2655,18 @@ if(url.pathname==='/api/login/google'&&request.method==='POST'){
   return json({message:'ไม่สามารถติดต่อบริการยืนยันตัวตนของ Google ได้ กรุณาลองใหม่อีกครั้ง'},503);
  }
  const email=String(claims.email).trim().toLowerCase(),sub=String(claims.sub);
- const matches=await env.DB.prepare("SELECT u.* FROM user_security_settings s JOIN users u ON u.id=s.user_id WHERE s.email_google_sub=? AND lower(s.email_address)=? AND s.email_verified_at IS NOT NULL AND s.email_link_method='google' AND u.active=1 LIMIT 2").bind(sub,email).all();
+ const matches=await env.DB.prepare("SELECT u.*,s.email_google_sub,s.email_link_method FROM user_security_settings s JOIN users u ON u.id=s.user_id WHERE lower(s.email_address)=? AND s.email_verified_at IS NOT NULL AND u.active=1 LIMIT 2").bind(email).all();
  const users=matches.results||[];
- if(users.length!==1)return json({message:users.length>1?'บัญชี Google นี้เชื่อมโยงกับหลายบัญชี กรุณาติดต่อผู้ดูแลระบบ':'บัญชี Google นี้ยังไม่ได้ผูกกับบัญชี SSFinance กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่านก่อน แล้วไปที่ ความปลอดภัย > Email เพื่อผูกบัญชี Google'},403);
- const user=users[0],remember=!!value.remember;
+ if(users.length!==1)return json({message:users.length>1?'อีเมล Google นี้เชื่อมโยงกับหลายบัญชี กรุณาติดต่อผู้ดูแลระบบ':'ไม่พบบัญชี SSFinance ที่ยืนยันอีเมล Google นี้ไว้ กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่านแล้วผูกอีเมลที่ผ่านการยืนยันก่อน'},403);
+ const user=users[0];
+ if(user.email_google_sub&&user.email_google_sub!==sub)return json({message:'บัญชี SSFinance นี้ผูกกับบัญชี Google อื่นอยู่แล้ว กรุณาติดต่อผู้ดูแลระบบ'},409);
+ const conflictingSub=await env.DB.prepare('SELECT user_id FROM user_security_settings WHERE email_google_sub=? AND user_id<>? AND email_verified_at IS NOT NULL').bind(sub,user.id).first();
+ if(conflictingSub)return json({message:'บัญชี Google นี้ผูกกับบัญชี SSFinance อื่นแล้ว'},409);
+ if(!user.email_google_sub){
+  await env.DB.prepare("UPDATE user_security_settings SET email_google_sub=?,email_link_method='google',updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND email_verified_at IS NOT NULL").bind(sub,user.id).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,'link','email',user.id,JSON.stringify({method:'google',source:'google_login'})).run();
+ }
+ const remember=!!value.remember;
  const factor=await env.DB.prepare('SELECT totp_enabled,totp_secret_enc FROM user_security_settings WHERE user_id=?').bind(user.id).first();
  if(Number(factor?.totp_enabled)===1&&factor?.totp_secret_enc){
   const challengeToken=crypto.randomUUID()+crypto.randomUUID(),expires=Math.floor(Date.now()/1000)+300;
