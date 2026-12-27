@@ -12,6 +12,9 @@ migrations_dir = "migrations"
 binding = "FILES"
 bucket_name = "ssfinance-files"
 
+[[send_email]]
+name = "EMAIL"
+
 [triggers]
 crons = ["* * * * *"]
 
