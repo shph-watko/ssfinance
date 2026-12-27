@@ -12,8 +12,9 @@ migrations_dir = "migrations"
 binding = "FILES"
 bucket_name = "ssfinance-files"
 
-[[send_email]]
-name = "EMAIL"
+# Set these encrypted Worker Secrets before sending email:
+# wrangler secret put GMAIL_SMTP_USER
+# wrangler secret put GMAIL_SMTP_APP_PASSWORD
 
 [triggers]
 crons = ["* * * * *"]
