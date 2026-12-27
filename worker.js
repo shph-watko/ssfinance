@@ -913,20 +913,67 @@ async function renderPwaInstall(){
 }
 async function renderWebPushManager(){
  if(!window.ssUser||window.ssUser.role!=='super_admin'){page('ไม่มีสิทธิ์เข้าถึง','เมนูนี้สำหรับผู้ดูแลระบบสูงสุดเท่านั้น','<section class="card empty">ไม่มีสิทธิ์จัดการ Web Push</section>');return}
- const data=await api('/web-push/management'),items=data.items||[];
- const rows=items.map(item=>'<tr><td><b>'+esc(item.title)+'</b><small class="muted" style="display:block">'+esc(item.body)+'</small></td><td>'+esc(item.target_url||'/')+'</td><td>'+Number(item.sent_count||0)+' เครื่อง</td><td>'+esc(item.created_at||'-')+'</td></tr>').join('');
- page('จัดการ Web Push','สร้างประกาศแจ้งเตือนให้ผู้ใช้งานที่เปิดรับการแจ้งเตือน SSFinance',
- '<section class="card"><h3><i class="fa-solid fa-paper-plane"></i> ส่งการแจ้งเตือนใหม่</h3><p class="muted">จำนวนอุปกรณ์ที่เปิดรับการแจ้งเตือนอยู่: <b>'+Number(data.subscription_count||0)+'</b></p><form id="webPushForm"><label>หัวข้อแจ้งเตือน</label><input class="field" name="title" maxlength="150" required placeholder="ระบุหัวข้อแจ้งเตือน"><label>รายละเอียด</label><textarea class="field" name="body" rows="4" maxlength="1800" required placeholder="รายละเอียดที่ต้องการแจ้งให้สมาชิกทราบ"></textarea><label>รูปภาพประกอบ (ไม่เกิน 5 MB)</label><input class="field" name="image" type="file" accept="image/png,image/jpeg,image/webp"><label>เมื่อคลิกการแจ้งเตือนให้ไปที่</label><select class="field" name="target_type" id="webPushTargetType"><option value="internal">เมนูในระบบ SSFinance</option><option value="external">เว็บไซต์ภายนอก</option></select><div id="webPushInternalWrap"><label>เลือกเมนูปลายทาง</label><select class="field" name="internal_target"><option value="dashboard">หน้าหลัก</option><option value="projects">โครงการและกิจกรรม</option><option value="contributions">เงินสมทบสาขา</option><option value="reimbursements">เบิกจ่าย / ขออนุมัติ</option></select></div><div id="webPushExternalWrap" class="hidden"><label>URL ภายนอก (HTTPS)</label><input class="field" name="external_target" type="url" placeholder="https://example.com"></div><button class="primary" id="sendWebPushButton"><i class="fa-solid fa-paper-plane"></i> ส่งการแจ้งเตือน</button></form></section>'+
- '<section class="card"><h3>ประวัติการส่ง Web Push</h3>'+table(['หัวข้อและรายละเอียด','ปลายทาง','จำนวนที่ส่ง','วันที่ส่ง'],rows,'ยังไม่มีประวัติการส่ง Web Push')+'</section>');
- const form=document.getElementById('webPushForm'),type=document.getElementById('webPushTargetType'),internal=document.getElementById('webPushInternalWrap'),external=document.getElementById('webPushExternalWrap'),button=document.getElementById('sendWebPushButton');
+ const [data,templateData]=await Promise.all([api('/web-push/management'),api('/web-push/templates')]);
+ const items=data.items||[],templates=templateData.items||[];
+ const roleLabels={super_admin:'ผู้ดูแลระบบสูงสุด',president:'ประธานสาขา',vice_president:'รองประธานสาขา',treasurer:'เหรัญญิก',member:'สมาชิกทั่วไป'};
+ const roles=Object.keys(roleLabels);
+ const roleOptions=roles.map(role=>'<label style="display:flex;gap:8px;align-items:center;padding:5px 0"><input type="checkbox" name="web_push_role" value="'+role+'"> '+roleLabels[role]+'</label>').join('');
+ const targetLabel=item=>String(item.target_url||'/').startsWith('/')?'เมนูในระบบ: '+String(item.target_url):String(item.target_url||'-');
+ const rows=items.map(item=>'<tr><td><b>'+esc(item.title)+'</b><small class="muted" style="display:block;white-space:pre-wrap">'+esc(item.body)+'</small>'+(item.image_url?'<small class="muted">มีภาพประกอบ</small>':'')+'</td><td>'+esc(targetLabel(item))+'</td><td>'+Number(item.sent_count||0)+' สำเร็จ<br><small class="muted">'+Number(item.failed_count||0)+' ไม่สำเร็จ</small></td><td>'+esc(item.created_at||'-')+'</td><td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="action" type="button" data-webpush-resend="'+esc(item.id)+'">ส่งอีกครั้ง</button><button class="action danger" type="button" data-webpush-delete="'+esc(item.id)+'">ลบรายการ</button></div></td></tr>').join('');
+ const templateRows=templates.map(item=>'<tr><td><b>'+esc(item.name)+'</b><small class="muted" style="display:block">'+esc(item.title)+'</small></td><td>'+esc(item.target_type==='external'?item.target_value:'เมนูในระบบ: '+item.target_value)+'</td><td>'+esc((item.audience_roles||[]).length?(item.audience_roles||[]).map(r=>roleLabels[r]||r).join(', '):'ทุกสิทธิ์')+'</td><td><button class="action" type="button" data-webpush-template-edit="'+esc(item.id)+'">แก้ไข</button> <button class="action danger" type="button" data-webpush-template-delete="'+esc(item.id)+'">ลบ</button></td></tr>').join('');
+ const templateImportOptions=templates.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.name)+' — '+esc(item.title)+'</option>').join('');
+ page('จัดการ Web Push','สร้างประกาศและจัดการเทมเพลต Web Push สำหรับผู้ใช้งานที่เปิดรับการแจ้งเตือน',
+ '<section class="card"><h3><i class="fa-solid fa-paper-plane"></i> ส่งการแจ้งเตือนใหม่</h3><p class="muted">อุปกรณ์ที่เปิดรับอยู่: <b>'+Number(data.subscription_count||0)+'</b></p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><select class="field" id="webPushTemplateImport" style="max-width:330px"><option value="">เลือกเทมเพลตเพื่อนำเข้า</option>'+templateImportOptions+'</select><button class="action" type="button" id="importWebPushTemplate">นำเข้าเทมเพลต</button></div><form id="webPushForm"><label>หัวข้อแจ้งเตือน</label><input class="field" name="title" maxlength="150" required placeholder="ระบุหัวข้อแจ้งเตือน"><label>รายละเอียด</label><textarea class="field" name="body" rows="4" maxlength="1800" required placeholder="รายละเอียดที่ต้องการแจ้งให้สมาชิกทราบ"></textarea><label>กลุ่มเป้าหมาย</label><select class="field" name="audience_type" id="webPushAudienceType"><option value="all">ทุกสิทธิ์</option><option value="roles">เลือกตามระดับสิทธิ์</option></select><div id="webPushRolesWrap" class="hidden" style="padding:10px 14px;border:1px solid var(--line);border-radius:12px;margin:8px 0">'+roleOptions+'</div><label>รูปภาพประกอบ (ไม่เกิน 5 MB)</label><input class="field" name="image" type="file" accept="image/png,image/jpeg,image/webp"><label>เมื่อคลิกการแจ้งเตือนให้ไปที่</label><select class="field" name="target_type" id="webPushTargetType"><option value="internal">เมนูในระบบ SSFinance</option><option value="external">เว็บไซต์ภายนอก</option></select><div id="webPushInternalWrap"><label>เลือกเมนูปลายทาง</label><select class="field" name="internal_target"><option value="dashboard">หน้าหลัก</option><option value="projects">โครงการและกิจกรรม</option><option value="contributions">เงินสมทบสาขา</option><option value="reimbursements">เบิกจ่าย / ขออนุมัติ</option></select></div><div id="webPushExternalWrap" class="hidden"><label>URL ภายนอก (HTTPS)</label><input class="field" name="external_target" type="url" placeholder="https://example.com"></div><button class="primary" id="sendWebPushButton" type="submit"><i class="fa-solid fa-paper-plane"></i> ส่งการแจ้งเตือน</button></form></section>'+
+ '<section class="card"><h3><i class="fa-solid fa-bookmark"></i> จัดการเทมเพลต Web Push</h3><p class="muted">บันทึกแบบข้อความที่ใช้งานบ่อย เพื่อนำกลับมาใส่ในแบบฟอร์มได้อย่างรวดเร็ว</p><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><div style="flex:1;min-width:210px"><label>ชื่อเทมเพลต</label><input class="field" id="webPushTemplateName" maxlength="100" placeholder="เช่น แจ้งข่าวประชาสัมพันธ์"></div><button class="primary" type="button" id="saveWebPushTemplate">บันทึกเทมเพลต</button><button class="action" type="button" id="clearWebPushTemplateEdit">ยกเลิกการแก้ไข</button></div>'+table(['ชื่อเทมเพลต','ปลายทาง','กลุ่มเป้าหมาย','จัดการ'],templateRows,'ยังไม่มีเทมเพลต Web Push')+'</section>'+
+ '<section class="card"><h3>ประวัติการส่ง Web Push</h3>'+table(['หัวข้อและรายละเอียด','ปลายทาง','ผลการส่ง','วันที่ส่ง','จัดการ'],rows,'ยังไม่มีประวัติการส่ง Web Push')+'</section>');
+ const form=document.getElementById('webPushForm'),type=document.getElementById('webPushTargetType'),internal=document.getElementById('webPushInternalWrap'),external=document.getElementById('webPushExternalWrap'),button=document.getElementById('sendWebPushButton'),audience=document.getElementById('webPushAudienceType'),rolesWrap=document.getElementById('webPushRolesWrap');
  const sync=()=>{internal.classList.toggle('hidden',type.value!=='internal');external.classList.toggle('hidden',type.value!=='external')};type.onchange=sync;sync();
+ const syncAudience=()=>rolesWrap.classList.toggle('hidden',audience.value!=='roles');audience.onchange=syncAudience;syncAudience();
+ const selectedRoles=()=>[...form.querySelectorAll('input[name="web_push_role"]:checked')].map(x=>x.value);
+ function fillWebPush(item){
+  form.elements.title.value=item.title||'';form.elements.body.value=item.body||'';type.value=item.target_type||'internal';
+  if(type.value==='external')form.elements.external_target.value=item.target_value||'';else form.elements.internal_target.value=item.target_value||'dashboard';
+  const roles=Array.isArray(item.audience_roles)?item.audience_roles:[];audience.value=roles.length?'roles':'all';
+  form.querySelectorAll('input[name="web_push_role"]').forEach(x=>x.checked=roles.includes(x.value));
+  sync();syncAudience();
+ }
+ const importButton=document.getElementById('importWebPushTemplate');
+ importButton.onclick=async()=>{const selector=document.getElementById('webPushTemplateImport'),item=templates.find(x=>x.id===selector.value);if(!item){notify('กรุณาเลือกเทมเพลตก่อน','info');return}fillWebPush(item);notify('นำเข้าเทมเพลตเรียบร้อยแล้ว')};
+ const clearEdit=()=>{form.dataset.templateId='';document.getElementById('webPushTemplateName').value='';document.getElementById('saveWebPushTemplate').textContent='บันทึกเทมเพลต'};
+ document.getElementById('clearWebPushTemplateEdit').onclick=clearEdit;
+ document.querySelectorAll('[data-webpush-template-edit]').forEach(button=>button.onclick=()=>{
+  const item=templates.find(x=>x.id===button.dataset.webpushTemplateEdit);if(!item)return;
+  fillWebPush(item);form.dataset.templateId=item.id;document.getElementById('webPushTemplateName').value=item.name;document.getElementById('saveWebPushTemplate').textContent='บันทึกการแก้ไขเทมเพลต';
+  document.getElementById('webPushTemplateName').scrollIntoView({behavior:'smooth',block:'center'});
+ });
+ document.getElementById('saveWebPushTemplate').onclick=async event=>{
+  const save=event.currentTarget,name=document.getElementById('webPushTemplateName').value.trim();
+  if(!name){notify('กรุณาระบุชื่อเทมเพลต','error');return}
+  const payload={id:form.dataset.templateId||undefined,name,title:form.elements.title.value.trim(),body:form.elements.body.value.trim(),target_type:type.value,target_value:type.value==='internal'?form.elements.internal_target.value:form.elements.external_target.value,audience_roles:audience.value==='roles'?selectedRoles():[]};
+  save.disabled=true;
+  try{const result=await api('/web-push/templates',{method:'POST',body:JSON.stringify(payload)});notify('บันทึกเทมเพลตเรียบร้อยแล้ว');await renderWebPushManager()}
+  catch(error){notify(error.message||'ไม่สามารถบันทึกเทมเพลตได้','error')}
+  finally{save.disabled=false}
+ };
+ document.querySelectorAll('[data-webpush-template-delete]').forEach(button=>button.onclick=async()=>{
+  const ok=await Swal.fire({icon:'warning',title:'ลบเทมเพลตนี้หรือไม่',showCancelButton:true,confirmButtonText:'ลบเทมเพลต',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(x=>x.isConfirmed);
+  if(!ok)return;try{await api('/web-push/templates/'+button.dataset.webpushTemplateDelete,{method:'DELETE'});await renderWebPushManager()}catch(error){notify(error.message||'ลบเทมเพลตไม่สำเร็จ','error')}
+ });
  form.onsubmit=async event=>{event.preventDefault();button.disabled=true;try{
-  const payload=new FormData(form);payload.delete('internal_target');payload.delete('external_target');payload.set('target_value',type.value==='internal'?form.elements.internal_target.value:form.elements.external_target.value);
+  const payload=new FormData(form);payload.delete('internal_target');payload.delete('external_target');payload.delete('web_push_role');payload.set('target_value',type.value==='internal'?form.elements.internal_target.value:form.elements.external_target.value);payload.set('audience_roles',JSON.stringify(audience.value==='roles'?selectedRoles():[]));
   const response=await fetch('/api/web-push/send',{method:'POST',credentials:'include',body:payload}),result=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(result.message||'ส่ง Web Push ไม่สำเร็จ');
   await Swal.fire({icon:'success',title:'ส่งการแจ้งเตือนแล้ว',text:'ส่งสำเร็จ '+Number(result.sent||0)+' เครื่อง'+(result.failed?' · ไม่สำเร็จ '+Number(result.failed)+' เครื่อง':''),confirmButtonColor:'#760d35'});
   await renderWebPushManager();
  }catch(error){notify(error.message||'ส่ง Web Push ไม่สำเร็จ','error')}finally{if(button.isConnected)button.disabled=false}};
+ document.querySelectorAll('[data-webpush-resend]').forEach(button=>button.onclick=async()=>{
+  const ok=await Swal.fire({icon:'question',title:'ส่งการแจ้งเตือนนี้อีกครั้งหรือไม่',text:'ระบบจะส่งหัวข้อ รายละเอียด รูปภาพ ปลายทาง และกลุ่มเป้าหมายเดิมอีกครั้ง',showCancelButton:true,confirmButtonText:'ส่งอีกครั้ง',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'}).then(x=>x.isConfirmed);
+  if(!ok)return;button.disabled=true;try{const result=await api('/web-push/resend',{method:'POST',body:JSON.stringify({id:button.dataset.webpushResend})});notify('ส่งซ้ำสำเร็จ '+Number(result.sent||0)+' เครื่อง'+(result.failed?' และไม่สำเร็จ '+Number(result.failed)+' เครื่อง':''));await renderWebPushManager()}catch(error){notify(error.message||'ส่งซ้ำไม่สำเร็จ','error');button.disabled=false}
+ });
+ document.querySelectorAll('[data-webpush-delete]').forEach(button=>button.onclick=async()=>{
+  const ok=await Swal.fire({icon:'warning',title:'ลบประวัติการส่ง Web Push?',text:'รายการนี้จะถูกลบออกจากประวัติ และไฟล์ภาพที่แนบกับรายการนี้จะถูกลบด้วย',showCancelButton:true,confirmButtonText:'ลบรายการ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(x=>x.isConfirmed);
+  if(!ok)return;button.disabled=true;try{await api('/web-push/notifications/'+button.dataset.webpushDelete,{method:'DELETE'});notify('ลบประวัติเรียบร้อยแล้ว');await renderWebPushManager()}catch(error){notify(error.message||'ลบประวัติไม่สำเร็จ','error');button.disabled=false}
+ });
 }
 
 async function renderGoogleChatMembers(){
