@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS system_maintenance (
   image_type TEXT,
   updated_by TEXT,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  end_notified_at INTEGER,
+  start_notified_at TEXT,
   CHECK (no_end = 1 OR end_at IS NULL OR start_at IS NULL OR end_at > start_at)
 );
 
