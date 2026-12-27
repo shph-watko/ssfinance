@@ -2193,7 +2193,63 @@ if(url.pathname==='/api/logout'&&request.method==='POST'){const u=await userFor(
 const u=await userFor(request,env);if(!u)return json({message:'กรุณาเข้าสู่ระบบใหม่อีกครั้ง'},401);
 const currentMaintenance=await maintenanceConfig(env);
 if(maintenanceIsActive(currentMaintenance)&&!u.is_developer)return json({message:'ระบบกำลังปิดปรับปรุง กรุณากลับมาใช้งานตามเวลาที่กำหนด'},503);
-if(url.pathname==='/api/releases/status'&&request.method==='GET')return json(await releaseStatus(env,u));
+if(url.pathname==='/api/push/public-key'&&request.method==='GET'){
+  try{const keys=await getWebPushVapidKeys(env);return json({publicKey:keys.public_key})}catch(error){return json({message:'ไม่สามารถเตรียม Web Push ได้: '+String(error?.message||error)},503)}
+ }
+ if(url.pathname==='/api/push/status'&&request.method==='GET'){
+  const row=await env.DB.prepare('SELECT COUNT(*) AS subscription_count FROM web_push_subscriptions WHERE user_id=?').bind(u.id).first();
+  return json({subscription_count:Number(row?.subscription_count||0)});
+ }
+ if(url.pathname==='/api/push/subscribe'&&request.method==='POST'){
+  const value=await request.json().catch(()=>({})),endpoint=String(value.endpoint||''),p256dh=String(value.keys?.p256dh||''),auth=String(value.keys?.auth||'');
+  if(!endpoint.startsWith('https://')||endpoint.length>4096||!p256dh||!auth)return json({message:'ข้อมูลการสมัครรับ Web Push ไม่ครบถ้วน'},400);
+  try{const publicBytes=webPushB64UrlDecode(p256dh),authBytes=webPushB64UrlDecode(auth);if(publicBytes.length!==65||authBytes.length<16)throw new Error('subscription key length');}
+  catch(_){return json({message:'ข้อมูลกุญแจ Web Push ไม่ถูกต้อง'},400)}
+  const id=crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO web_push_subscriptions(id,user_id,endpoint,p256dh,auth) VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,last_seen=CURRENT_TIMESTAMP').bind(id,u.id,endpoint,p256dh,auth).run();
+  return json({ok:true,message:'เปิดรับการแจ้งเตือนบนอุปกรณ์นี้แล้ว'});
+ }
+ if(url.pathname==='/api/push/unsubscribe'&&request.method==='POST'){
+  const value=await request.json().catch(()=>({})),endpoint=String(value.endpoint||'');
+  if(!endpoint)return json({message:'ไม่พบอุปกรณ์ที่ต้องการปิดการแจ้งเตือน'},400);
+  await env.DB.prepare('DELETE FROM web_push_subscriptions WHERE endpoint=? AND user_id=?').bind(endpoint,u.id).run();
+  return json({ok:true});
+ }
+ if(url.pathname==='/api/web-push/management'&&request.method==='GET'){
+  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการ Web Push ได้'},403);
+  const count=await env.DB.prepare('SELECT COUNT(*) AS total FROM web_push_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.active=1').first();
+  const rows=await env.DB.prepare('SELECT id,title,body,target_url,sent_count,created_at FROM web_push_notifications ORDER BY created_at DESC LIMIT 30').all();
+  return json({subscription_count:Number(count?.total||0),items:rows.results||[]});
+ }
+ if(url.pathname==='/api/web-push/send'&&request.method==='POST'){
+  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ส่ง Web Push ได้'},403);
+  const form=await request.formData(),title=String(form.get('title')||'').trim(),body=String(form.get('body')||'').trim(),targetType=String(form.get('target_type')||'internal'),targetValue=String(form.get('target_value')||'').trim(),file=form.get('image');
+  if(!title||title.length>150||!body||body.length>1800)return json({message:'กรุณากรอกหัวข้อไม่เกิน 150 ตัวอักษรและรายละเอียดไม่เกิน 1,800 ตัวอักษร'},400);
+  const allowedViews=['dashboard','projects','contributions','reimbursements','finance','reports'];
+  let targetUrl='';
+  if(targetType==='internal'){
+   if(!allowedViews.includes(targetValue))return json({message:'กรุณาเลือกเมนูปลายทางในระบบ'},400);
+   targetUrl='/?view='+encodeURIComponent(targetValue);
+  }else if(targetType==='external'){
+   try{const target=new URL(targetValue);if(target.protocol!=='https:')throw new Error('https required');targetUrl=target.toString()}catch(_){return json({message:'URL ภายนอกต้องเป็น HTTPS ที่ถูกต้อง'},400)}
+  }else return json({message:'รูปแบบปลายทางไม่ถูกต้อง'},400);
+  const id=crypto.randomUUID();let imageKey=null;
+  if(file&&typeof file.arrayBuffer==='function'&&file.size>0){
+   if(file.size>5*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return json({message:'ภาพต้องเป็น PNG, JPG หรือ WebP และมีขนาดไม่เกิน 5 MB'},400);
+   const sig=new Uint8Array(await file.slice(0,12).arrayBuffer());
+   const valid=file.type==='image/png'?sig[0]===137&&sig[1]===80&&sig[2]===78&&sig[3]===71:file.type==='image/jpeg'?sig[0]===255&&sig[1]===216&&sig[2]===255:String.fromCharCode(...sig.slice(0,4))==='RIFF'&&String.fromCharCode(...sig.slice(8,12))==='WEBP';
+   if(!valid)return json({message:'ชนิดไฟล์ไม่ตรงกับข้อมูลภาพ'},400);
+   const ext=file.type==='image/png'?'png':file.type==='image/jpeg'?'jpg':'webp';imageKey='web-push/images/'+id+'.'+ext;
+   await env.FILES.put(imageKey,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:'public, max-age=86400'}});
+  }
+  await env.DB.prepare('INSERT INTO web_push_notifications(id,title,body,image_url,target_url,image_key,created_by,sent_count) VALUES(?,?,?,?,?,?,?,0)').bind(id,title,body,imageKey?url.origin+'/api/web-push/image?id='+encodeURIComponent(id):null,targetUrl,imageKey,u.id).run();
+  const payload={title,body,url:targetUrl,tag:'ssfinance-manual-'+id,...(imageKey?{image:url.origin+'/api/web-push/image?id='+encodeURIComponent(id)}:{})};
+  const delivery=await sendWebPushToAll(env,payload);
+  await env.DB.prepare('UPDATE web_push_notifications SET sent_count=? WHERE id=?').bind(delivery.sent,id).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','web_push_notification',id,JSON.stringify({title,target_url:targetUrl,sent:delivery.sent,failed:delivery.failed})).run();
+  return json({ok:true,id,sent:delivery.sent,failed:delivery.failed,total:delivery.total,message:delivery.total?'ส่งการแจ้งเตือนแล้ว':'ยังไม่มีอุปกรณ์ที่สมัครรับ Web Push'});
+ }
+ if(url.pathname==='/api/releases/status'&&request.method==='GET')return json(await releaseStatus(env,u));
 if(url.pathname==='/api/releases/apply'&&request.method==='POST'){
  const values=await request.json().catch(()=>({})),version=String(values.version||''),state=await releaseStatus(env,u);
  if(!state.available||!state.can_update||state.version!==version)return json({message:'สิทธิ์ของคุณยังไม่ถึงลำดับการอัปเดต หรือมีการเปลี่ยนเวอร์ชันแล้ว กรุณาตรวจสอบอีกครั้ง'},409);
