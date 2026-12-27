@@ -1983,66 +1983,6 @@ function notifyWebPush(env,ctx,payload){
  const task=sendWebPushToAll(env,payload).catch(error=>{console.error('Web Push notification failed',{message:error?.message});return {sent:0,failed:0,error:true}});
  if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
 }
-const PUSH_VAPID_PUBLIC_KEY='BCp9Y0wBjCk4zo1Ec2_c4fH5uoH_JdAPjY1cxbv8kD_DBZRcq_WHsMwPKXsf2-QbFrPg8GRk25NHMD_fcCsl5hE';
-const PUSH_VAPID_SUBJECT='mailto:ssfinance@mywebapp.website';
-function pushB64Url(bytes){let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);return btoa(binary).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_')}
-function pushFromB64Url(value){const normalized=String(value||'').replace(/-/g,'+').replace(/_/g,'/'),padded=normalized+'='.repeat((4-normalized.length%4)%4),binary=atob(padded),out=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i);return out}
-function pushConcatBytes(){const arrays=Array.from(arguments),size=arrays.reduce((sum,item)=>sum+item.length,0),out=new Uint8Array(size);let offset=0;for(const item of arrays){out.set(item,offset);offset+=item.length}return out}
-async function pushHkdf(ikm,salt,info,length){const key=await crypto.subtle.importKey('raw',ikm,'HKDF',false,['deriveBits']);return new Uint8Array(await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',salt,info},key,length*8))}
-async function pushVapidJwt(audience,env){
- const raw=String(env.PUSH_VAPID_PRIVATE_JWK||'').trim();if(!raw)throw new Error('ยังไม่ได้ตั้งค่า VAPID private key');
- const jwk=JSON.parse(raw),key=await crypto.subtle.importKey('jwk',jwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign']),now=Math.floor(Date.now()/1000);
- const header=pushB64Url(new TextEncoder().encode(JSON.stringify({typ:'JWT',alg:'ES256'}))),payload=pushB64Url(new TextEncoder().encode(JSON.stringify({aud:audience,exp:now+12*60*60,sub:PUSH_VAPID_SUBJECT}))),input=header+'.'+payload;
- const signature=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,new TextEncoder().encode(input)));
- return input+'.'+pushB64Url(signature);
-}
-function validWebPushEndpoint(value){
- let endpoint;try{endpoint=new URL(String(value||''))}catch(_){return false}
- if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.port)return false;
- const host=endpoint.hostname.toLowerCase();
- return /(^|\.)fcm\.googleapis\.com$|(^|\.)push\.apple\.com$|(^|\.)push\.services\.mozilla\.com$|(^|\.)notify\.windows\.com$/.test(host);
-}
-async function sendWebPushNotification(env,subscription,payload){
- const endpoint=new URL(subscription.endpoint);if(!validWebPushEndpoint(endpoint.href))throw new Error('Push endpoint is not an approved HTTPS push service');
- const uaPublic=pushFromB64Url(subscription.p256dh),authSecret=pushFromB64Url(subscription.auth);
- if(uaPublic.length!==65||authSecret.length!==16)throw new Error('Web Push subscription keys are invalid');
- const serverKeys=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
- const serverPublic=new Uint8Array(await crypto.subtle.exportKey('raw',serverKeys.publicKey));
- const userPublicKey=await crypto.subtle.importKey('raw',uaPublic,{name:'ECDH',namedCurve:'P-256'},false,[]);
- const sharedSecret=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:userPublicKey},serverKeys.privateKey,256));
- const authInfo=pushConcatBytes(new TextEncoder().encode('WebPush: info\u0000'),uaPublic,serverPublic);
- const inputKeyMaterial=await pushHkdf(sharedSecret,authSecret,authInfo,32);
- const salt=crypto.getRandomValues(new Uint8Array(16));
- const cek=await pushHkdf(inputKeyMaterial,salt,new TextEncoder().encode('Content-Encoding: aes128gcm\u0000'),16);
- const nonce=await pushHkdf(inputKeyMaterial,salt,new TextEncoder().encode('Content-Encoding: nonce\u0000'),12);
- const aesKey=await crypto.subtle.importKey('raw',cek,{name:'AES-GCM'},false,['encrypt']);
- const plain=pushConcatBytes(new TextEncoder().encode(JSON.stringify(payload)),new Uint8Array([2]));
- const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,tagLength:128},aesKey,plain));
- const rs=new Uint8Array([0,0,16,0]),header=pushConcatBytes(salt,rs,new Uint8Array([serverPublic.length]),serverPublic),body=pushConcatBytes(header,cipher);
- const jwt=await pushVapidJwt(endpoint.origin,env);
- const response=await fetch(endpoint.href,{method:'POST',headers:{'Authorization':'vapid t='+jwt+', k='+PUSH_VAPID_PUBLIC_KEY,'TTL':'86400','Urgency':'normal','Content-Type':'application/octet-stream','Content-Encoding':'aes128gcm'},body});
- if(response.status===404||response.status===410)return {expired:true,status:response.status};
- if(!response.ok)throw new Error('Push service HTTP '+response.status+' '+(await response.text()).slice(0,180));
- return {sent:true,status:response.status};
-}
-async function sendWebPushToAllLegacy(env,payload){
- if(!env.PUSH_VAPID_PRIVATE_JWK)return {sent:0,failed:0,skipped:true,reason:'vapid_not_configured'};
- const rows=await env.DB.prepare('SELECT id,user_id,endpoint,p256dh,auth,expiration_time FROM web_push_subscriptions WHERE expiration_time IS NULL OR expiration_time>?').bind(Date.now()).all();
- const subscriptions=rows.results||[];let sent=0,failed=0,removed=0;
- for(let i=0;i<subscriptions.length;i+=20){
-  const batch=subscriptions.slice(i,i+20);
-  const results=await Promise.all(batch.map(async item=>{
-   try{return {item,result:await sendWebPushNotification(env,item,payload)}}
-   catch(error){return {item,error}}
-  }));
-  for(const result of results){
-   if(result.result?.sent)sent++;
-   else if(result.result?.expired){removed++;await env.DB.prepare('DELETE FROM web_push_subscriptions WHERE id=?').bind(result.item.id).run()}
-   else{failed++;console.error('SSFinance Web Push delivery failed',{userId:result.item.user_id,status:result.error?.message||'unknown'})}
-  }
- }
- return {sent,failed,removed,total:subscriptions.length};
-}
 function notifyAllChannels(env,ctx,googleMessage,pushMessage){
  notifyGoogleChat(env,ctx,googleMessage);
  const task=sendWebPushToAll(env,pushMessage||{title:googleMessage?.title||'SSFinance',body:googleMessage?.text||googleMessage?.subtitle||'',url:'/'})
