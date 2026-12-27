@@ -889,6 +889,39 @@ function archiveAuditDetails(item,users,accounts){
  }
  return parts.join(' • ')||'ปรับปรุงข้อมูลเรียบร้อยแล้ว';
 }
+async function renderPwaInstall(){
+ const status=await api('/push/status'),permission=('Notification' in window)?Notification.permission:'unsupported',installed=!!(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+ const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)&&!window.MSStream;
+ const stateLabel=permission==='granted'?'อนุญาตแล้ว':permission==='denied'?'ปิดกั้นการแจ้งเตือน':permission==='default'?'ยังไม่ได้อนุญาต':'ไม่รองรับบนเบราว์เซอร์นี้';
+ const help=ios?'<div class="notice" style="line-height:1.7"><b>วิธีติดตั้งบน iPhone / iPad</b><ol style="padding-left:22px;margin:8px 0"><li>เปิดเว็บไซต์นี้ด้วย Safari</li><li>แตะปุ่มแชร์ด้านล่าง</li><li>เลือก “เพิ่มไปยังหน้าจอโฮม”</li><li>แตะ “เพิ่ม”</li><li>เปิดแอปจากไอคอน SSFinance แล้วกลับมาเปิดรับการแจ้งเตือน</li></ol><small>Web Push บน iPhone/iPad ต้องเปิดเว็บไซต์ในรูปแบบแอปที่เพิ่มไว้บนหน้าจอโฮม และใช้ iOS/iPadOS 16.4 ขึ้นไป</small></div>':'<div class="notice">บน Chrome หรือ Edge สามารถเลือก “ติดตั้งแอป” หรือ “ติดตั้ง SSFinance” จากเมนูของเบราว์เซอร์ได้</div>';
+ page('ติดตั้งแอป SSFinance','ติดตั้งไว้บนอุปกรณ์และเลือกเปิดรับการแจ้งเตือนจากระบบได้ด้วยตนเอง',
+ '<section class="card"><h3><i class="fa-solid fa-mobile-screen-button"></i> ติดตั้ง SSFinance ลงบนอุปกรณ์</h3><p>เปิดใช้งาน SSFinance ได้จากหน้าจอหลักเหมือนแอปทั่วไป โดยไม่ต้องค้นหาเว็บไซต์ทุกครั้ง</p>'+help+'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="primary" id="installSSFinanceButton" style="max-width:220px"><i class="fa-solid fa-download"></i> ติดตั้งแอป SSFinance</button></div></section>'+
+ '<section class="card"><h3><i class="fa-solid fa-bell"></i> การแจ้งเตือน Web Push</h3><p>รับแจ้งเตือนข่าวสารเดียวกับห้อง Google Chat เช่น เปิดรอบเงินสมทบ เวอร์ชันใหม่ โครงการและกิจกรรม และกำหนดการปิดปรับปรุงระบบ</p><div class="status" style="margin:10px 0">สถานะสิทธิ์การแจ้งเตือน: <b>'+esc(stateLabel)+'</b><br>อุปกรณ์ที่เชื่อมกับบัญชีนี้: <b>'+Number(status.subscription_count||0)+'</b></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="primary" id="enableSSFinancePush" style="max-width:240px"><i class="fa-solid fa-bell"></i> เปิดรับการแจ้งเตือน</button><button class="action" id="disableSSFinancePush">ปิดการแจ้งเตือนบนอุปกรณ์นี้</button></div><small class="muted" style="display:block;margin-top:10px">การอนุญาตแจ้งเตือนจะเกิดขึ้นเมื่อคุณกดปุ่มเปิดรับเท่านั้น คุณสามารถปิดได้ทุกเมื่อจากหน้านี้หรือการตั้งค่าเบราว์เซอร์</small></section>');
+ const installButton=document.getElementById('installSSFinanceButton');
+ if(installButton)installButton.onclick=async()=>{installButton.disabled=true;try{await window.ssFinanceInstallApp()}catch(error){notify(error.message||'ไม่สามารถเปิดขั้นตอนติดตั้งได้','error')}finally{installButton.disabled=false}};
+ const enable=document.getElementById('enableSSFinancePush');
+ if(enable)enable.onclick=async()=>{enable.disabled=true;try{await window.enableSSFinanceWebPush();await Swal.fire({icon:'success',title:'เปิดรับการแจ้งเตือนแล้ว',text:'อุปกรณ์นี้จะได้รับการแจ้งเตือนจาก SSFinance',confirmButtonColor:'#760d35'});await renderPwaInstall()}catch(error){notify(error.message||'ไม่สามารถเปิดรับการแจ้งเตือนได้','error')}finally{if(enable.isConnected)enable.disabled=false}};
+ const disable=document.getElementById('disableSSFinancePush');
+ if(disable)disable.onclick=async()=>{disable.disabled=true;try{await window.disableSSFinanceWebPush();notify('ปิดการแจ้งเตือนบนอุปกรณ์นี้แล้ว');await renderPwaInstall()}catch(error){notify(error.message||'ไม่สามารถปิดการแจ้งเตือนได้','error')}finally{if(disable.isConnected)disable.disabled=false}};
+}
+async function renderWebPushManager(){
+ if(!window.ssUser||window.ssUser.role!=='super_admin'){page('ไม่มีสิทธิ์เข้าถึง','เมนูนี้สำหรับผู้ดูแลระบบสูงสุดเท่านั้น','<section class="card empty">ไม่มีสิทธิ์จัดการ Web Push</section>');return}
+ const data=await api('/web-push/management'),items=data.items||[];
+ const rows=items.map(item=>'<tr><td><b>'+esc(item.title)+'</b><small class="muted" style="display:block">'+esc(item.body)+'</small></td><td>'+esc(item.target_url||'/')+'</td><td>'+Number(item.sent_count||0)+' เครื่อง</td><td>'+esc(item.created_at||'-')+'</td></tr>').join('');
+ page('จัดการ Web Push','สร้างประกาศแจ้งเตือนให้ผู้ใช้งานที่เปิดรับการแจ้งเตือน SSFinance',
+ '<section class="card"><h3><i class="fa-solid fa-paper-plane"></i> ส่งการแจ้งเตือนใหม่</h3><p class="muted">จำนวนอุปกรณ์ที่เปิดรับการแจ้งเตือนอยู่: <b>'+Number(data.subscription_count||0)+'</b></p><form id="webPushForm"><label>หัวข้อแจ้งเตือน</label><input class="field" name="title" maxlength="150" required placeholder="ระบุหัวข้อแจ้งเตือน"><label>รายละเอียด</label><textarea class="field" name="body" rows="4" maxlength="1800" required placeholder="รายละเอียดที่ต้องการแจ้งให้สมาชิกทราบ"></textarea><label>รูปภาพประกอบ (ไม่เกิน 5 MB)</label><input class="field" name="image" type="file" accept="image/png,image/jpeg,image/webp"><label>เมื่อคลิกการแจ้งเตือนให้ไปที่</label><select class="field" name="target_type" id="webPushTargetType"><option value="internal">เมนูในระบบ SSFinance</option><option value="external">เว็บไซต์ภายนอก</option></select><div id="webPushInternalWrap"><label>เลือกเมนูปลายทาง</label><select class="field" name="internal_target"><option value="dashboard">หน้าหลัก</option><option value="projects">โครงการและกิจกรรม</option><option value="contributions">เงินสมทบสาขา</option><option value="reimbursements">เบิกจ่าย / ขออนุมัติ</option><option value="finance">การเงิน</option><option value="reports">รายงาน</option></select></div><div id="webPushExternalWrap" class="hidden"><label>URL ภายนอก (HTTPS)</label><input class="field" name="external_target" type="url" placeholder="https://example.com"></div><button class="primary" id="sendWebPushButton"><i class="fa-solid fa-paper-plane"></i> ส่งการแจ้งเตือน</button></form></section>'+
+ '<section class="card"><h3>ประวัติการส่ง Web Push</h3>'+table(['หัวข้อและรายละเอียด','ปลายทาง','จำนวนที่ส่ง','วันที่ส่ง'],rows,'ยังไม่มีประวัติการส่ง Web Push')+'</section>');
+ const form=document.getElementById('webPushForm'),type=document.getElementById('webPushTargetType'),internal=document.getElementById('webPushInternalWrap'),external=document.getElementById('webPushExternalWrap'),button=document.getElementById('sendWebPushButton');
+ const sync=()=>{internal.classList.toggle('hidden',type.value!=='internal');external.classList.toggle('hidden',type.value!=='external')};type.onchange=sync;sync();
+ form.onsubmit=async event=>{event.preventDefault();button.disabled=true;try{
+  const payload=new FormData(form);payload.delete('internal_target');payload.delete('external_target');payload.set('target_value',type.value==='internal'?form.elements.internal_target.value:form.elements.external_target.value);
+  const response=await fetch('/api/web-push/send',{method:'POST',credentials:'include',body:payload}),result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.message||'ส่ง Web Push ไม่สำเร็จ');
+  await Swal.fire({icon:'success',title:'ส่งการแจ้งเตือนแล้ว',text:'ส่งสำเร็จ '+Number(result.sent||0)+' เครื่อง'+(result.failed?' · ไม่สำเร็จ '+Number(result.failed)+' เครื่อง':''),confirmButtonColor:'#760d35'});
+  await renderWebPushManager();
+ }catch(error){notify(error.message||'ส่ง Web Push ไม่สำเร็จ','error')}finally{if(button.isConnected)button.disabled=false}};
+}
+
 async function renderGoogleChatMembers(){
  if(!window.ssUser||window.ssUser.role!=='super_admin'){page('ไม่มีสิทธิ์เข้าถึง','เมนูนี้สำหรับผู้ดูแลระบบสูงสุดเท่านั้น','<section class="card empty">ไม่มีสิทธิ์ดูสมาชิก Google Chat</section>');return}
  let oauthStatus={connected:false};try{oauthStatus=await api('/google-chat/oauth/status')}catch(_){}
