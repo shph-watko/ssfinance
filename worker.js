@@ -1566,7 +1566,7 @@ function gmailBase64(value){
  return btoa(binary);
 }
 function gmailBase64Lines(value){
- return gmailBase64(value).replace(/.{1,76}/g,'function securityEmailHtml(title,body,code){\r\n').replace(/\r\n$/,'');
+ return gmailBase64(value).replace(/.{1,76}/g,chunk=>chunk+'\r\n').replace(/\r\n$/,'');
 }
 function gmailHeader(value){
  return '=?UTF-8?B?'+gmailBase64(String(value||'').replace(/[\r\n]+/g,' ').slice(0,180))+'?=';
