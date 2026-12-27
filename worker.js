@@ -454,14 +454,15 @@ async function renderReports(){
  if(pdfButton)pdfButton.onclick=async()=>{
   const y=Number(document.querySelector('#reportFilter [name=year_be]').value)-543,m=Number(document.querySelector('#reportFilter [name=month]').value||0);
   if(!Number.isInteger(y)||y<2000||y>2100||!Number.isInteger(m)||m<0||m>12){notify('กรุณาระบุปีรายงานให้ถูกต้อง','error');return}
-  const printWindow=window.open('','_blank');
-  if(!printWindow){notify('เบราว์เซอร์บล็อกหน้าต่างรายงาน กรุณาอนุญาต Pop-up แล้วลองใหม่','error');return}
+  const printFrame=document.createElement('iframe');printFrame.title='หน้าพิมพ์รายงาน SSFinance';printFrame.setAttribute('aria-hidden','true');printFrame.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;border:0;opacity:0;pointer-events:none;z-index:-1;background:#fff';document.body.appendChild(printFrame);
+  const printWindow=printFrame.contentWindow;if(!printWindow){printFrame.remove();notify('ไม่สามารถเตรียมหน้าพิมพ์รายงานบนอุปกรณ์นี้ได้','error');return}
+  let fontUrl=null,printCleanupTimer=null;const cleanupPrintFrame=()=>{if(printCleanupTimer)clearTimeout(printCleanupTimer);if(printFrame.isConnected)printFrame.remove();if(fontUrl){URL.revokeObjectURL(fontUrl);fontUrl=null}};
   pdfButton.disabled=true;const oldText=pdfButton.innerHTML;pdfButton.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> กำลังจัดทำรายงาน...';
   try{
    const data=await api('/reports/detail?year='+encodeURIComponent(y)+'&month='+encodeURIComponent(m));
    const fontResponse=await fetch('/api/branding/font',{cache:'no-store'});
    if(!fontResponse.ok)throw new Error('ยังไม่ได้ติดตั้งฟอนต์ TH Sarabun PSK กรุณาให้ผู้ดูแลสูงสุดอัปโหลดไฟล์ .ttf ในเมนูตั้งค่าระบบก่อน');
-   const fontBlob=await fontResponse.blob(),fontUrl=URL.createObjectURL(fontBlob);
+   const fontBlob=await fontResponse.blob();fontUrl=URL.createObjectURL(fontBlob);
    const summary=await api('/reports?year='+encodeURIComponent(y)+'&month='+encodeURIComponent(m));
    const h=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
    const fmt=value=>(Number(value||0)/100).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -499,9 +500,12 @@ async function renderReports(){
    await new Promise(resolve=>{if(!logo||logo.complete)return resolve();logo.onload=resolve;logo.onerror=resolve;setTimeout(resolve,2500)});
    await printWindow.document.fonts.load('16pt "TH Sarabun PSK"');
    if(!printWindow.document.fonts.check('16pt "TH Sarabun PSK"'))throw new Error('ไม่สามารถโหลดฟอนต์ TH Sarabun PSK ได้ กรุณาตรวจสอบไฟล์ฟอนต์');
-   setTimeout(()=>{printWindow.focus();printWindow.print()},350);
-   notify('จัดทำรายงานเรียบร้อยแล้ว เลือก “บันทึกเป็น PDF” ในหน้าต่างพิมพ์');
-  }catch(err){printWindow.close();notify(err.message||'ไม่สามารถจัดทำ PDF ได้','error')}
+   printWindow.addEventListener('afterprint',cleanupPrintFrame,{once:true});
+   try{const media=printWindow.matchMedia('print');media.addEventListener('change',event=>{if(!event.matches)cleanupPrintFrame()},{once:true})}catch(_){}
+   printCleanupTimer=setTimeout(cleanupPrintFrame,10*60*1000);
+   setTimeout(()=>{try{printWindow.focus();printWindow.print()}catch(printError){cleanupPrintFrame();notify(printError.message||'อุปกรณ์ไม่สามารถเปิดหน้าพิมพ์ได้','error')}},350);
+   notify('จัดทำรายงานเรียบร้อยแล้ว ระบบเปิดหน้าพิมพ์ของอุปกรณ์โดยไม่เปลี่ยนไปยังเว็บไซต์อื่น');
+  }catch(err){cleanupPrintFrame();notify(err.message||'ไม่สามารถจัดทำ PDF ได้','error')}
   finally{pdfButton.disabled=false;pdfButton.innerHTML=oldText}
  };
 }
