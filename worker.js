@@ -1961,6 +1961,12 @@ async function webPushAuthorization(env,endpoint,keys){
  const signature=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,new TextEncoder().encode(signingInput)));
  return 'vapid t='+signingInput+'.'+webPushB64UrlEncode(signature)+', k='+keys.public_key;
 }
+function validWebPushEndpoint(value){
+ let endpoint;try{endpoint=new URL(String(value||''))}catch(_){return false}
+ if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.port)return false;
+ const host=endpoint.hostname.toLowerCase();
+ return host==='fcm.googleapis.com'||host.endsWith('.fcm.googleapis.com')||host==='web.push.apple.com'||host.endsWith('.push.apple.com')||host==='push.services.mozilla.com'||host.endsWith('.push.services.mozilla.com')||host==='notify.windows.com'||host.endsWith('.notify.windows.com');
+}
 async function sendWebPushToSubscription(env,subscription,payload){
  if(!validWebPushEndpoint(subscription.endpoint))throw new Error('ปลายทาง Web Push ไม่ถูกต้องหรือไม่ใช่บริการแจ้งเตือนที่รองรับ');
  const keys=await getWebPushVapidKeys(env);
