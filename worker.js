@@ -1875,8 +1875,81 @@ async function sendGoogleChat(env,{mode='text',title='แจ้งเตือ�
  if(config.serviceAccount&&!config.spaceName)throw new Error('ยังไม่ได้กำหนด GOOGLE_CHAT_SPACE_NAME');
  return {sent:false,reason:'not_configured'};
 }
+function webPushB64UrlEncode(bytes){return btoa(String.fromCharCode(...bytes)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_')}
+function webPushB64UrlDecode(value){const normalized=String(value||'').replace(/-/g,'+').replace(/_/g,'/'),padded=normalized+'='.repeat((4-normalized.length%4)%4),binary=atob(padded),out=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i);return out}
+function webPushConcat(){const arrays=Array.from(arguments),length=arrays.reduce((sum,item)=>sum+item.length,0),out=new Uint8Array(length);let offset=0;for(const item of arrays){out.set(item,offset);offset+=item.length}return out}
+async function webPushHmac(keyBytes,data){const key=await crypto.subtle.importKey('raw',keyBytes,{name:'HMAC',hash:'SHA-256'},false,['sign']);return new Uint8Array(await crypto.subtle.sign('HMAC',key,data))}
+async function webPushHkdfExpand(prk,info,length){let previous=new Uint8Array(0),output=new Uint8Array(0),counter=1;while(output.length<length){previous=await webPushHmac(prk,webPushConcat(previous,info,new Uint8Array([counter++])));output=webPushConcat(output,previous)}return output.slice(0,length)}
+async function getWebPushVapidKeys(env){
+ const row=await env.DB.prepare("SELECT value FROM settings WHERE key='web_push_vapid_keys'").first();
+ if(row?.value)return decryptGoogleChatOAuthToken(env,row.value);
+ const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const privateJwk=await crypto.subtle.exportKey('jwk',pair.privateKey),publicRaw=new Uint8Array(await crypto.subtle.exportKey('raw',pair.publicKey));
+ const generated={private_jwk:privateJwk,public_key:webPushB64UrlEncode(publicRaw)};
+ const encrypted=await encryptGoogleChatOAuthToken(env,generated);
+ await env.DB.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('web_push_vapid_keys',?)").bind(encrypted).run();
+ const stored=await env.DB.prepare("SELECT value FROM settings WHERE key='web_push_vapid_keys'").first();
+ if(!stored?.value)throw new Error('ไม่สามารถจัดเก็บกุญแจ Web Push ได้');
+ return decryptGoogleChatOAuthToken(env,stored.value);
+}
+async function webPushEncryptPayload(subscription,payload){
+ const uaPublic=webPushB64UrlDecode(subscription.p256dh),authSecret=webPushB64UrlDecode(subscription.auth);
+ if(uaPublic.length!==65||authSecret.length<16)throw new Error('ข้อมูลกุญแจของอุปกรณ์ไม่ถูกต้อง');
+ const serverPair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+ const serverPublic=new Uint8Array(await crypto.subtle.exportKey('raw',serverPair.publicKey));
+ const clientPublic=await crypto.subtle.importKey('raw',uaPublic,{name:'ECDH',namedCurve:'P-256'},false,[]);
+ const shared=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:clientPublic},serverPair.privateKey,256));
+ const authPrk=await webPushHmac(authSecret,shared);
+ const keyInfo=webPushConcat(new TextEncoder().encode('WebPush: info\0'),uaPublic,serverPublic);
+ const ikm=await webPushHkdfExpand(authPrk,keyInfo,32);
+ const salt=crypto.getRandomValues(new Uint8Array(16));
+ const prk=await webPushHmac(salt,ikm);
+ const cek=await webPushHkdfExpand(prk,new TextEncoder().encode('Content-Encoding: aes128gcm\0'),16);
+ const nonce=await webPushHkdfExpand(prk,new TextEncoder().encode('Content-Encoding: nonce\0'),12);
+ const aesKey=await crypto.subtle.importKey('raw',cek,{name:'AES-GCM'},false,['encrypt']);
+ const clear=webPushConcat(new TextEncoder().encode(JSON.stringify(payload)),new Uint8Array([2]));
+ const ciphertext=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,tagLength:128},aesKey,clear));
+ const header=new Uint8Array([0,0,16,0,65]);
+ return webPushConcat(salt,header,serverPublic,ciphertext);
+}
+async function webPushAuthorization(env,endpoint,keys){
+ const now=Math.floor(Date.now()/1000),audience=new URL(endpoint).origin;
+ const header=webPushB64UrlEncode(new TextEncoder().encode(JSON.stringify({typ:'JWT',alg:'ES256'})));
+ const claims=webPushB64UrlEncode(new TextEncoder().encode(JSON.stringify({aud:audience,exp:now+43200,sub:'https://ssfinance.mywebapp.website/'})));
+ const signingInput=header+'.'+claims;
+ const privateKey=await crypto.subtle.importKey('jwk',keys.private_jwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+ const signature=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,new TextEncoder().encode(signingInput)));
+ return 'vapid t='+signingInput+'.'+webPushB64UrlEncode(signature)+', k='+keys.public_key;
+}
+async function sendWebPushToSubscription(env,subscription,payload){
+ if(!String(subscription.endpoint||'').startsWith('https://'))throw new Error('ปลายทาง Web Push ไม่ถูกต้อง');
+ const keys=await getWebPushVapidKeys(env);
+ const body=await webPushEncryptPayload(subscription,payload);
+ const authorization=await webPushAuthorization(env,subscription.endpoint,keys);
+ const response=await fetch(subscription.endpoint,{method:'POST',headers:{Authorization:authorization,TTL:'86400','Content-Type':'application/octet-stream','Content-Encoding':'aes128gcm',Urgency:'normal'},body});
+ if(response.status===404||response.status===410){await env.DB.prepare('DELETE FROM web_push_subscriptions WHERE endpoint=?').bind(subscription.endpoint).run();return {sent:false,expired:true}}
+ if(!response.ok)throw new Error('Push service HTTP '+response.status+' '+(await response.text()).slice(0,240));
+ return {sent:true};
+}
+async function sendWebPushToAll(env,payload){
+ const rows=await env.DB.prepare('SELECT s.id,s.user_id,s.endpoint,s.p256dh,s.auth FROM web_push_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.active=1').all();
+ const subscriptions=rows.results||[];
+ if(!subscriptions.length)return {sent:0,failed:0,total:0};
+ let sent=0,failed=0;
+ const results=await Promise.all(subscriptions.map(async sub=>{try{const result=await sendWebPushToSubscription(env,sub,payload);if(result.sent)sent++;return result}catch(error){failed++;console.error('Web Push delivery failed',{subscriptionId:sub.id,message:error?.message});return {sent:false,error:true}}}));
+ return {sent,failed,total:subscriptions.length,expired:results.filter(x=>x.expired).length};
+}
+function notifyWebPush(env,ctx,payload){
+ const task=sendWebPushToAll(env,payload).catch(error=>{console.error('Web Push notification failed',{message:error?.message});return {sent:0,failed:0,error:true}});
+ if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
+}
 function notifyGoogleChat(env,ctx,message){
- const task=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
+ const rawText=String(message?.text||'').replace(/\*|_/g,' ').replace(/\n{2,}/g,'\n').trim();
+ const fields=(message?.fields||[]).map(x=>String(x.label||'')+': '+String(x.value||''));
+ const body=(rawText||fields.join(' · ')||String(message?.subtitle||'มีประกาศใหม่จาก SSFinance')).replace(/^SSFinance\s*\|[^\n]*\n?/i,'').slice(0,900);
+ const pushTask=sendWebPushToAll(env,{title:String(message?.title||'ประกาศจาก SSFinance'),body,url:'/',tag:'ssfinance-'+String(message?.title||'notice').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,'-').slice(0,50)}).catch(error=>{console.error('Web Push notification failed',{title:message?.title,message:error?.message});return {sent:0,error:true}});
+ const chatTask=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
+ const task=Promise.all([chatTask,pushTask]);
  if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
 }
 function contributionReminderMessage(reminderDate,slot,people){
