@@ -1981,8 +1981,12 @@ async function sendWebPushToSubscription(env,subscription,payload){
  if(!response.ok)throw new Error('Push service HTTP '+response.status+' '+(await response.text()).slice(0,240));
  return {sent:true};
 }
-async function sendWebPushToAll(env,payload){
- const rows=await env.DB.prepare('SELECT s.id,s.user_id,s.endpoint,s.p256dh,s.auth FROM web_push_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.active=1').all();
+async function sendWebPushToAll(env,payload,targetRoles=null){
+ const roles=Array.isArray(targetRoles)?[...new Set(targetRoles.map(String))]:[];
+ const allowed=['super_admin','president','vice_president','treasurer','member'];
+ const selected=roles.filter(role=>allowed.includes(role));
+ const base='SELECT s.id,s.user_id,s.endpoint,s.p256dh,s.auth FROM web_push_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.active=1';
+ const rows=selected.length?await env.DB.prepare(base+' AND u.role IN ('+selected.map(()=>'?').join(',')+')').bind(...selected).all():await env.DB.prepare(base).all();
  const subscriptions=rows.results||[];
  if(!subscriptions.length)return {sent:0,failed:0,total:0};
  let sent=0,failed=0;
@@ -2243,15 +2247,67 @@ if(url.pathname==='/api/push/public-key'&&request.method==='GET'){
   await env.DB.prepare('DELETE FROM web_push_subscriptions WHERE endpoint=? AND user_id=?').bind(endpoint,u.id).run();
   return json({ok:true});
  }
+ if(url.pathname==='/api/web-push/templates'&&request.method==='GET'){
+  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดูเทมเพลต Web Push'},403);
+  const rows=await env.DB.prepare('SELECT id,name,title,body,target_type,target_value,audience_roles,created_at,updated_at FROM web_push_templates ORDER BY name COLLATE NOCASE').all();
+  return json({items:(rows.results||[]).map(item=>({...item,audience_roles:(()=>{try{return JSON.parse(item.audience_roles||'[]')}catch(_){return []}})()}))});
+ }
+ if(url.pathname==='/api/web-push/templates'&&request.method==='POST'){
+  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์จัดการเทมเพลต Web Push'},403);
+  const v=await request.json().catch(()=>({})),id=String(v.id||crypto.randomUUID()),name=String(v.name||'').trim(),title=String(v.title||'').trim(),body=String(v.body||'').trim(),targetType=String(v.target_type||'internal'),targetValue=String(v.target_value||'dashboard').trim();
+  let roles=Array.isArray(v.audience_roles)?v.audience_roles.map(String):[];roles=[...new Set(roles)];
+  const allowedRoles=['super_admin','president','vice_president','treasurer','member'];
+  if(!name||name.length>100||!title||title.length>150||!body||body.length>1800)return json({message:'กรุณาระบุชื่อเทมเพลต หัวข้อ และรายละเอียดให้ถูกต้อง'},400);
+  if(!['internal','external'].includes(targetType)||roles.some(role=>!allowedRoles.includes(role)))return json({message:'ประเภทปลายทางหรือกลุ่มเป้าหมายของเทมเพลตไม่ถูกต้อง'},400);
+  if(targetType==='internal'&&!['dashboard','projects','contributions','reimbursements'].includes(targetValue))return json({message:'เมนูปลายทางในเทมเพลตไม่ถูกต้อง'},400);
+  if(targetType==='external'){try{const target=new URL(targetValue);if(target.protocol!=='https:'||target.username||target.password)throw new Error('invalid')}catch(_){return json({message:'URL ภายนอกของเทมเพลตต้องเป็น HTTPS'},400)}}
+  await env.DB.prepare('INSERT INTO web_push_templates(id,name,title,body,target_type,target_value,audience_roles,created_by,updated_at) VALUES(?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET name=excluded.name,title=excluded.title,body=excluded.body,target_type=excluded.target_type,target_value=excluded.target_value,audience_roles=excluded.audience_roles,updated_at=CURRENT_TIMESTAMP').bind(id,name,title,body,targetType,targetValue,JSON.stringify(roles),u.id).run();
+  return json({ok:true,id});
+ }
+ const webPushTemplateDelete=url.pathname.match(/^\/api\/web-push\/templates\/([a-f0-9-]{36})$/i);
+ if(webPushTemplateDelete&&request.method==='DELETE'){
+  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ลบเทมเพลต Web Push'},403);
+  const result=await env.DB.prepare('DELETE FROM web_push_templates WHERE id=?').bind(webPushTemplateDelete[1]).run();
+  return json({ok:true,deleted:Number(result.meta?.changes||0)});
+ }
+ if(url.pathname==='/api/web-push/resend'&&request.method==='POST'){
+  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ส่ง Web Push ซ้ำ'},403);
+  const v=await request.json().catch(()=>({})),id=String(v.id||'');
+  const item=await env.DB.prepare('SELECT * FROM web_push_notifications WHERE id=?').bind(id).first();
+  if(!item)return json({message:'ไม่พบประวัติการส่งที่ต้องการส่งซ้ำ'},404);
+  let roles=[];try{roles=JSON.parse(item.audience_roles||'[]')}catch(_){roles=[]}
+  const destination=String(item.target_url||'/');let target=destination;
+  if(destination.startsWith('/')){try{const parsed=new URL(destination,url.origin);if(parsed.origin!==url.origin)target='/'}catch(_){target='/'}}
+  else{try{const parsed=new URL(destination);if(parsed.protocol!=='https:'||parsed.username||parsed.password)return json({message:'URL ปลายทางเดิมไม่ปลอดภัย จึงไม่สามารถส่งซ้ำได้'},400)}catch(_){return json({message:'URL ปลายทางเดิมไม่ถูกต้อง'},400)}}
+  const payload={title:item.title,body:item.body,url:target,tag:'ssfinance-resend-'+id+'-'+Date.now(),...(item.image_key?{image:item.image_url||url.origin+'/api/web-push/image?id='+encodeURIComponent(id)}:{})};
+  const delivery=await sendWebPushToAll(env,payload,roles.length?roles:null);
+  await env.DB.prepare('UPDATE web_push_notifications SET sent_count=sent_count+?,failed_count=failed_count+? WHERE id=?').bind(delivery.sent||0,delivery.failed||0,id).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'resend','web_push_notification',id,JSON.stringify({sent:delivery.sent,failed:delivery.failed,audience_roles:roles})).run();
+  return json({ok:true,sent:delivery.sent||0,failed:delivery.failed||0,total:delivery.total||0});
+ }
+ const webPushDelete=url.pathname.match(/^\/api\/web-push\/notifications\/([a-f0-9-]{36})$/i);
+ if(webPushDelete&&request.method==='DELETE'){
+  if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ลบประวัติ Web Push'},403);
+  const id=webPushDelete[1],item=await env.DB.prepare('SELECT image_key FROM web_push_notifications WHERE id=?').bind(id).first();
+  if(!item)return json({message:'ไม่พบประวัติการส่งที่ต้องการลบ'},404);
+  await env.DB.prepare('DELETE FROM web_push_notifications WHERE id=?').bind(id).run();
+  if(item.image_key)await env.FILES.delete(item.image_key);
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'delete','web_push_notification',id).run();
+  return json({ok:true});
+ }
+ 
  if(url.pathname==='/api/web-push/management'&&request.method==='GET'){
   if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่จัดการ Web Push ได้'},403);
   const count=await env.DB.prepare('SELECT COUNT(*) AS total FROM web_push_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.active=1').first();
-  const rows=await env.DB.prepare('SELECT id,title,body,target_url,sent_count,created_at FROM web_push_notifications ORDER BY created_at DESC LIMIT 30').all();
-  return json({subscription_count:Number(count?.total||0),items:rows.results||[]});
+  const rows=await env.DB.prepare('SELECT id,title,body,target_url,image_url,sent_count,failed_count,audience_roles,created_at FROM web_push_notifications ORDER BY created_at DESC LIMIT 30').all();
+  return json({subscription_count:Number(count?.total||0),items:(rows.results||[]).map(item=>({...item,audience_roles:(()=>{try{return JSON.parse(item.audience_roles||'[]')}catch(_){return []}})()}))});
  }
  if(url.pathname==='/api/web-push/send'&&request.method==='POST'){
   if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ส่ง Web Push ได้'},403);
   const form=await request.formData(),title=String(form.get('title')||'').trim(),body=String(form.get('body')||'').trim(),targetType=String(form.get('target_type')||'internal'),targetValue=String(form.get('target_value')||'').trim(),file=form.get('image');
+  let audienceRoles=[];try{audienceRoles=JSON.parse(String(form.get('audience_roles')||'[]'))}catch(_){return json({message:'ข้อมูลกลุ่มเป้าหมายไม่ถูกต้อง'},400)}
+  const allowedAudienceRoles=['super_admin','president','vice_president','treasurer','member'];audienceRoles=[...new Set(Array.isArray(audienceRoles)?audienceRoles.map(String):[])];
+  if(audienceRoles.some(role=>!allowedAudienceRoles.includes(role)))return json({message:'กรุณาเลือกระดับสิทธิ์ผู้รับให้ถูกต้อง'},400);
   if(!title||title.length>150||!body||body.length>1800)return json({message:'กรุณากรอกหัวข้อไม่เกิน 150 ตัวอักษรและรายละเอียดไม่เกิน 1,800 ตัวอักษร'},400);
   const allowedViews=['dashboard','projects','contributions','reimbursements'];
   let targetUrl='';
@@ -2270,10 +2326,10 @@ if(url.pathname==='/api/push/public-key'&&request.method==='GET'){
    const ext=file.type==='image/png'?'png':file.type==='image/jpeg'?'jpg':'webp';imageKey='web-push/images/'+id+'.'+ext;
    await env.FILES.put(imageKey,await file.arrayBuffer(),{httpMetadata:{contentType:file.type,cacheControl:'public, max-age=86400'}});
   }
-  await env.DB.prepare('INSERT INTO web_push_notifications(id,title,body,image_url,target_url,image_key,created_by,sent_count) VALUES(?,?,?,?,?,?,?,0)').bind(id,title,body,imageKey?url.origin+'/api/web-push/image?id='+encodeURIComponent(id):null,targetUrl,imageKey,u.id).run();
+  await env.DB.prepare('INSERT INTO web_push_notifications(id,title,body,image_url,target_url,image_key,created_by,sent_count,audience_roles,failed_count) VALUES(?,?,?,?,?,?,?,0,?,0)').bind(id,title,body,imageKey?url.origin+'/api/web-push/image?id='+encodeURIComponent(id):null,targetUrl,imageKey,u.id,JSON.stringify(audienceRoles)).run();
   const payload={title,body,url:targetUrl,tag:'ssfinance-manual-'+id,...(imageKey?{image:url.origin+'/api/web-push/image?id='+encodeURIComponent(id)}:{})};
-  const delivery=await sendWebPushToAll(env,payload);
-  await env.DB.prepare('UPDATE web_push_notifications SET sent_count=? WHERE id=?').bind(delivery.sent,id).run();
+  const delivery=await sendWebPushToAll(env,payload,audienceRoles.length?audienceRoles:null);
+  await env.DB.prepare('UPDATE web_push_notifications SET sent_count=?,failed_count=? WHERE id=?').bind(delivery.sent,delivery.failed,id).run();
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','web_push_notification',id,JSON.stringify({title,target_url:targetUrl,sent:delivery.sent,failed:delivery.failed})).run();
   return json({ok:true,id,sent:delivery.sent,failed:delivery.failed,total:delivery.total,message:delivery.total?'ส่งการแจ้งเตือนแล้ว':'ยังไม่มีอุปกรณ์ที่สมัครรับ Web Push'});
  }
