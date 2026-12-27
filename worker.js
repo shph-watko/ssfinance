@@ -2080,10 +2080,9 @@ async function emitFinanceCard(env,ctx,title,subtitle,fields,color){
 export default {async scheduled(controller,env,ctx){
  try{
   await processMaintenanceEnd(env,ctx);
-  if(String(controller?.cron||'')!=='* * * * *'&&await yearSetting(env,'year_switch_lock',''))return;
-  const cron=String(controller?.cron||'');
-  if(cron!=='0 2,12 * * *')return;
+  if(await yearSetting(env,'year_switch_lock',''))return;
   const local=new Date(Number(controller?.scheduledTime||Date.now())+7*60*60*1000);
+  if(local.getUTCMinutes()!==0)return;
   const hour=local.getUTCHours();
   if(hour===9){
    await sendContributionReminders(env,'09:00');
