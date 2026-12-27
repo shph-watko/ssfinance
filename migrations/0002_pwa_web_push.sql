@@ -1,31 +1,27 @@
--- Progressive Web App and Web Push support. Additive only; existing finance data is untouched.
-
+-- Progressive Web App and Web Push support.
+-- This migration is additive and preserves existing finance and member data.
 CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
   endpoint TEXT NOT NULL UNIQUE,
   p256dh TEXT NOT NULL,
   auth TEXT NOT NULL,
-  expiration_time INTEGER,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_user
   ON web_push_subscriptions(user_id);
 
-CREATE TABLE IF NOT EXISTS web_push_announcements (
+CREATE TABLE IF NOT EXISTS web_push_notifications (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   body TEXT NOT NULL,
-  image_key TEXT,
-  image_type TEXT,
-  target_type TEXT NOT NULL CHECK(target_type IN ('url','view')),
-  target_url TEXT,
-  target_view TEXT,
-  created_by TEXT NOT NULL REFERENCES users(id),
+  image_url TEXT,
+  target_url TEXT NOT NULL DEFAULT '/',
+  created_by TEXT,
   sent_count INTEGER NOT NULL DEFAULT 0,
-  failed_count INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  image_key TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_web_push_announcements_created
-  ON web_push_announcements(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_web_push_notifications_created
+  ON web_push_notifications(created_at DESC);
