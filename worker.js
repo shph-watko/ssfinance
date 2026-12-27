@@ -1983,6 +1983,82 @@ function notifyWebPush(env,ctx,payload){
  const task=sendWebPushToAll(env,payload).catch(error=>{console.error('Web Push notification failed',{message:error?.message});return {sent:0,failed:0,error:true}});
  if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
 }
+const PUSH_VAPID_PUBLIC_KEY='BCp9Y0wBjCk4zo1Ec2_c4fH5uoH_JdAPjY1cxbv8kD_DBZRcq_WHsMwPKXsf2-QbFrPg8GRk25NHMD_fcCsl5hE';
+const PUSH_VAPID_SUBJECT='mailto:ssfinance@mywebapp.website';
+function pushB64Url(bytes){let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);return btoa(binary).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_')}
+function pushFromB64Url(value){const normalized=String(value||'').replace(/-/g,'+').replace(/_/g,'/'),padded=normalized+'='.repeat((4-normalized.length%4)%4),binary=atob(padded),out=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i);return out}
+function pushConcatBytes(){const arrays=Array.from(arguments),size=arrays.reduce((sum,item)=>sum+item.length,0),out=new Uint8Array(size);let offset=0;for(const item of arrays){out.set(item,offset);offset+=item.length}return out}
+async function pushHkdf(ikm,salt,info,length){const key=await crypto.subtle.importKey('raw',ikm,'HKDF',false,['deriveBits']);return new Uint8Array(await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',salt,info},key,length*8))}
+async function pushVapidJwt(audience,env){
+ const raw=String(env.PUSH_VAPID_PRIVATE_JWK||'').trim();if(!raw)throw new Error('ยังไม่ได้ตั้งค่า VAPID private key');
+ const jwk=JSON.parse(raw),key=await crypto.subtle.importKey('jwk',jwk,{name:'ECDSA',namedCurve:'P-256'},false,['sign']),now=Math.floor(Date.now()/1000);
+ const header=pushB64Url(new TextEncoder().encode(JSON.stringify({typ:'JWT',alg:'ES256'}))),payload=pushB64Url(new TextEncoder().encode(JSON.stringify({aud:audience,exp:now+12*60*60,sub:PUSH_VAPID_SUBJECT}))),input=header+'.'+payload;
+ const signature=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,new TextEncoder().encode(input)));
+ return input+'.'+pushB64Url(signature);
+}
+function validWebPushEndpoint(value){
+ let endpoint;try{endpoint=new URL(String(value||''))}catch(_){return false}
+ if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.port)return false;
+ const host=endpoint.hostname.toLowerCase();
+ return /(^|\.)fcm\.googleapis\.com$|(^|\.)push\.apple\.com$|(^|\.)push\.services\.mozilla\.com$|(^|\.)notify\.windows\.com$/.test(host);
+}
+async function sendWebPushNotification(env,subscription,payload){
+ const endpoint=new URL(subscription.endpoint);if(!validWebPushEndpoint(endpoint.href))throw new Error('Push endpoint is not an approved HTTPS push service');
+ const uaPublic=pushFromB64Url(subscription.p256dh),authSecret=pushFromB64Url(subscription.auth);
+ if(uaPublic.length!==65||authSecret.length!==16)throw new Error('Web Push subscription keys are invalid');
+ const serverKeys=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+ const serverPublic=new Uint8Array(await crypto.subtle.exportKey('raw',serverKeys.publicKey));
+ const userPublicKey=await crypto.subtle.importKey('raw',uaPublic,{name:'ECDH',namedCurve:'P-256'},false,[]);
+ const sharedSecret=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:userPublicKey},serverKeys.privateKey,256));
+ const authInfo=pushConcatBytes(new TextEncoder().encode('WebPush: info\u0000'),uaPublic,serverPublic);
+ const inputKeyMaterial=await pushHkdf(sharedSecret,authSecret,authInfo,32);
+ const salt=crypto.getRandomValues(new Uint8Array(16));
+ const cek=await pushHkdf(inputKeyMaterial,salt,new TextEncoder().encode('Content-Encoding: aes128gcm\u0000'),16);
+ const nonce=await pushHkdf(inputKeyMaterial,salt,new TextEncoder().encode('Content-Encoding: nonce\u0000'),12);
+ const aesKey=await crypto.subtle.importKey('raw',cek,{name:'AES-GCM'},false,['encrypt']);
+ const plain=pushConcatBytes(new TextEncoder().encode(JSON.stringify(payload)),new Uint8Array([2]));
+ const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,tagLength:128},aesKey,plain));
+ const rs=new Uint8Array([0,0,16,0]),header=pushConcatBytes(salt,rs,new Uint8Array([serverPublic.length]),serverPublic),body=pushConcatBytes(header,cipher);
+ const jwt=await pushVapidJwt(endpoint.origin,env);
+ const response=await fetch(endpoint.href,{method:'POST',headers:{'Authorization':'vapid t='+jwt+', k='+PUSH_VAPID_PUBLIC_KEY,'TTL':'86400','Urgency':'normal','Content-Type':'application/octet-stream','Content-Encoding':'aes128gcm'},body});
+ if(response.status===404||response.status===410)return {expired:true,status:response.status};
+ if(!response.ok)throw new Error('Push service HTTP '+response.status+' '+(await response.text()).slice(0,180));
+ return {sent:true,status:response.status};
+}
+async function sendWebPushToAll(env,payload){
+ if(!env.PUSH_VAPID_PRIVATE_JWK)return {sent:0,failed:0,skipped:true,reason:'vapid_not_configured'};
+ const rows=await env.DB.prepare('SELECT id,user_id,endpoint,p256dh,auth,expiration_time FROM web_push_subscriptions WHERE expiration_time IS NULL OR expiration_time>?').bind(Date.now()).all();
+ const subscriptions=rows.results||[];let sent=0,failed=0,removed=0;
+ for(let i=0;i<subscriptions.length;i+=20){
+  const batch=subscriptions.slice(i,i+20);
+  const results=await Promise.all(batch.map(async item=>{
+   try{return {item,result:await sendWebPushNotification(env,item,payload)}}
+   catch(error){return {item,error}}
+  }));
+  for(const result of results){
+   if(result.result?.sent)sent++;
+   else if(result.result?.expired){removed++;await env.DB.prepare('DELETE FROM web_push_subscriptions WHERE id=?').bind(result.item.id).run()}
+   else{failed++;console.error('SSFinance Web Push delivery failed',{userId:result.item.user_id,status:result.error?.message||'unknown'})}
+  }
+ }
+ return {sent,failed,removed,total:subscriptions.length};
+}
+function notifyAllChannels(env,ctx,googleMessage,pushMessage){
+ notifyGoogleChat(env,ctx,googleMessage);
+ const task=sendWebPushToAll(env,pushMessage||{title:googleMessage?.title||'SSFinance',body:googleMessage?.text||googleMessage?.subtitle||'',url:'/'})
+  .catch(error=>{console.error('SSFinance Web Push broadcast failed',{title:pushMessage?.title||googleMessage?.title,message:error?.message});return {sent:0,failed:1,error:true}});
+ if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
+}
+function thaiMaintenanceDate(value){return value?new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'long',timeStyle:'short',hourCycle:'h23'}).format(new Date(Number(value)))+' น.':'ไม่ได้กำหนด'}
+async function processMaintenanceEnd(env,ctx){
+ const current=await maintenanceConfig(env);
+ if(!Number(current.enabled)||Number(current.no_end)||!current.end_at||Number(current.end_at)>Date.now()||current.end_notified_at)return {ended:false};
+ const update=await env.DB.prepare("UPDATE system_maintenance SET enabled=0,end_notified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=1 AND enabled=1 AND no_end=0 AND end_at<=? AND end_notified_at IS NULL").bind(Date.now()).run();
+ if((update.meta?.changes||0)!==1)return {ended:false};
+ const title='ระบบกลับมาเปิดให้บริการตามปกติแล้ว',body='การปิดปรับปรุงระบบ SSFinance สิ้นสุดลงแล้ว ขณะนี้สามารถกลับมาใช้งานระบบได้ตามปกติ';
+ notifyAllChannels(env,ctx,{mode:'text',title,text:'*SSFinance | แจ้งข่าวสารสาขา*\n'+body+'\nขออภัยในความไม่สะดวก'}, {title,body,url:'/',tag:'ssfinance-maintenance-ended'});
+ return {ended:true};
+}
 function notifyGoogleChat(env,ctx,message){
  const rawText=String(message?.text||'').replace(/\*|_/g,' ').replace(/\n{2,}/g,'\n').trim();
  const fields=(message?.fields||[]).map(x=>String(x.label||'')+': '+String(x.value||''));
@@ -2067,7 +2143,8 @@ async function emitFinanceCard(env,ctx,title,subtitle,fields,color){
 }
 export default {async scheduled(controller,env,ctx){
  try{
-  if(await yearSetting(env,'year_switch_lock',''))return;
+  await processMaintenanceEnd(env,ctx);
+  if(String(controller?.cron||'')!=='* * * * *'&&await yearSetting(env,'year_switch_lock',''))return;
   const cron=String(controller?.cron||'');
   if(cron!=='0 2,12 * * *')return;
   const local=new Date(Number(controller?.scheduledTime||Date.now())+7*60*60*1000);
@@ -2094,7 +2171,7 @@ export default {async scheduled(controller,env,ctx){
   if((created.meta?.changes||0)!==1)return;
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),'admin-001','auto_create','contribution_period',id,JSON.stringify({week_start:date,amount,due_at:due})).run();
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระภายในวันพุธ '+due).run();
-   notifyGoogleChat(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบประจำสัปดาห์',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบประจำสัปดาห์แล้ว\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน'});
+   notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบประจำสัปดาห์',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบประจำสัปดาห์แล้ว\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบประจำสัปดาห์',body:'ระบบเปิดรอบเงินสมทบประจำสัปดาห์แล้ว กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน',url:'/?push_view=contributions',tag:'ssfinance-contribution-round'});
  }catch(error){console.error('SSFinance scheduled task failed',{cron:controller?.cron,message:error?.message})}
 },async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}
 if(request.method==='GET'&&url.pathname==='/manifest.webmanifest'){
@@ -2308,7 +2385,7 @@ if(url.pathname.startsWith('/api/developer/')){
   const allRoles=priorityRole==='all',orderedRoles=allRoles?[]:[priorityRole,...DEVELOPER_ROLES.filter(role=>role!==priorityRole)];
   const statements=[env.DB.prepare('UPDATE developer_releases SET active=0 WHERE active=1'),env.DB.prepare('INSERT INTO developer_releases(version,description,snapshot_key,created_by,active) VALUES(?,?,?,?,1)').bind(version,description,snapshotKey,u.id),env.DB.prepare('INSERT INTO developer_release_modes(version,all_roles) VALUES(?,?)').bind(version,allRoles?1:0),...orderedRoles.map((role,index)=>env.DB.prepare('INSERT INTO developer_release_targets(version,role,priority_order) VALUES(?,?,?)').bind(version,role,index+1)),env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','developer_release',version,JSON.stringify({description,priority_role:priorityRole,all_roles:allRoles,role_order:allRoles?['ทุกสิทธิ์พร้อมกัน']:orderedRoles}))];
   await env.DB.batch(statements);
-  notifyGoogleChat(env,ctx,{mode:'text',title:'มีระบบเวอร์ชันใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nมีระบบเวอร์ชันใหม่ '+version+'\nรายละเอียด: '+description+'\nระบบจะทยอยเปิดให้อัปเดตตามกลุ่มเป้าหมายที่กำหนด เมื่อถึงสิทธิ์ของท่าน ระบบจะแสดงหน้าต่างแจ้งให้อัปเดต\nกรุณาติดตามประกาศในระบบ'});
+  notifyAllChannels(env,ctx,{mode:'text',title:'มีระบบเวอร์ชันใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nมีระบบเวอร์ชันใหม่ '+version+'\nรายละเอียด: '+description+'\nระบบจะทยอยเปิดให้อัปเดตตามกลุ่มเป้าหมายที่กำหนด เมื่อถึงสิทธิ์ของท่าน ระบบจะแสดงหน้าต่างแจ้งให้อัปเดต\nกรุณาติดตามประกาศในระบบ'},{title:'มีระบบเวอร์ชันใหม่ '+version,body:description+' เมื่อถึงกลุ่มเป้าหมายของท่าน ระบบจะแสดงหน้าต่างให้อัปเดต',url:'/',tag:'ssfinance-release-'+version});
   return json({ok:true,version,priority_role:priorityRole,role_order:orderedRoles});
  }
  return json({message:'ไม่พบรายการนักพัฒนา'},404);
@@ -2764,7 +2841,7 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
  const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first(),late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
  await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,dueAt,amount,late,u.id).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
- notifyGoogleChat(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'});
+ notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+String(v.title).trim()+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?push_view=contributions',tag:'ssfinance-contribution-'+String(v.title).trim()});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/contributions/member-debt'&&request.method==='DELETE'){
@@ -3023,7 +3100,7 @@ if(url.pathname==='/api/projects'&&request.method==='POST'){
  const v=await request.json(),budget=Math.round(Number(v.budget_amount)*100);if(!v.name||!Number.isSafeInteger(budget)||budget<0)return json({message:'กรุณาตรวจสอบข้อมูลงบประมาณ'},400);
  const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO projects(id,name,description,budget_amount,owner_id,start_date,end_date) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.name).trim(),String(v.description||''),budget,u.id,v.start_date||null,v.end_date||null).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','project',id).run();
- notifyGoogleChat(env,ctx,{mode:'text',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'});
+ notifyAllChannels(env,ctx,{mode:'text',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'},{title:'มีโครงการและกิจกรรมใหม่: '+String(v.name).trim(),body:String(v.description||'').trim()||'มีโครงการหรือกิจกรรมใหม่ในระบบ SSFinance กรุณาเข้าสู่ระบบเพื่อดูรายละเอียด',url:'/?push_view=projects',tag:'ssfinance-project-'+crypto.randomUUID()});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/documents'&&request.method==='GET'){
