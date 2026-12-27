@@ -1555,11 +1555,132 @@ function securityBase32Decode(value){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ2
 async function securityTotpCode(secret,counter){const key=await crypto.subtle.importKey('raw',securityBase32Decode(secret),{name:'HMAC',hash:'SHA-1'},false,['sign']);const msg=new Uint8Array(8),view=new DataView(msg.buffer),n=BigInt(counter);view.setUint32(0,Number((n>>32n)&0xffffffffn),false);view.setUint32(4,Number(n&0xffffffffn),false);const mac=new Uint8Array(await crypto.subtle.sign('HMAC',key,msg)),offset=mac[mac.length-1]&15;const value=((mac[offset]&127)<<24)|(mac[offset+1]<<16)|(mac[offset+2]<<8)|mac[offset+3];return String(value%1000000).padStart(6,'0')}
 async function securityVerifyTotp(secret,code,now=Date.now()){const value=String(code||'').replace(/\s/g,'');if(!/^\d{6}$/.test(value))return false;const step=Math.floor(now/30000);for(let delta=-1;delta<=1;delta++){if(await securityTotpCode(secret,step+delta)===value)return true}return false}
 async function securityOtpHash(env,userId,email,challengeId,code){const secret=String(env.GOOGLE_CHAT_ENCRYPTION_KEY||env.GOOGLE_CHAT_OAUTH_CLIENT_SECRET||'');if(secret.length<32)throw new Error('ระบบยังไม่ได้ตั้งค่ากุญแจความปลอดภัยสำหรับยืนยันอีเมล');const material=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('SSFinance email OTP hash v1:'+secret));const key=await crypto.subtle.importKey('raw',material,{name:'HMAC',hash:'SHA-256'},false,['sign']);const data=new TextEncoder().encode([userId,email,challengeId,String(code)].join(':'));const signature=new Uint8Array(await crypto.subtle.sign('HMAC',key,data));return Array.from(signature,x=>x.toString(16).padStart(2,'0')).join('')}
+
+function gmailIsConfigured(env){
+ return !!(String(env.GMAIL_SMTP_USER||'').trim()&&String(env.GMAIL_SMTP_APP_PASSWORD||'').replace(/\s/g,''));
+}
+function gmailBase64(value){
+ const bytes=new TextEncoder().encode(String(value??''));let binary='';
+ for(let i=0;i<bytes.length;i+=0x6000){const part=bytes.subarray(i,Math.min(i+0x6000,bytes.length));binary+=String.fromCharCode(...part)}
+ return btoa(binary);
+}
+function gmailBase64Lines(value){
+ return gmailBase64(value).replace(/.{1,76}/g,'function securityEmailHtml(title,body,code){\r\n').replace(/\r\n$/,'');
+}
+function gmailHeader(value){
+ return '=?UTF-8?B?'+gmailBase64(String(value||'').replace(/[\r\n]+/g,' ').slice(0,180))+'?=';
+}
+function gmailAddress(value){
+ const address=String(value||'').trim().toLowerCase();
+ if(address.length>254||! /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(address))throw new Error('GMAIL_SMTP_INVALID_ADDRESS');
+ return address;
+}
+async function sendGmailHtmlEmail(env,to,subject,text,html){
+ const user=gmailAddress(env.GMAIL_SMTP_USER);
+ const password=String(env.GMAIL_SMTP_APP_PASSWORD||'').replace(/\s/g,'');
+ if(!password)throw new Error('GMAIL_SMTP_NOT_CONFIGURED');
+ const recipient=gmailAddress(to);
+ if(!/^[A-Za-z0-9]{16}$/.test(password))throw new Error('GMAIL_SMTP_APP_PASSWORD_FORMAT');
+ const {connect}=await import('cloudflare:sockets');
+ const socket=connect({hostname:'smtp.gmail.com',port:465},{secureTransport:'on'});
+ let reader,writer;
+ try{
+  await socket.opened;
+  reader=socket.readable.getReader();
+  writer=socket.writable.getWriter();
+  const decoder=new TextDecoder(),encoder=new TextEncoder();
+  let inputBuffer='';
+  async function readLine(){
+   while(true){
+    const at=inputBuffer.indexOf('\r\n');
+    if(at>=0){const line=inputBuffer.slice(0,at);inputBuffer=inputBuffer.slice(at+2);return line}
+    const chunk=await reader.read();
+    if(chunk.done)throw new Error('GMAIL_SMTP_CONNECTION_CLOSED');
+    inputBuffer+=decoder.decode(chunk.value,{stream:true});
+    if(inputBuffer.length>32768)throw new Error('GMAIL_SMTP_RESPONSE_TOO_LARGE');
+   }
+  }
+  async function readResponse(){
+   let line=await readLine();
+   if(!/^\d{3}[ -]/.test(line))throw new Error('GMAIL_SMTP_BAD_RESPONSE');
+   const code=Number(line.slice(0,3)),lines=[line];
+   while(line[3]==='-'){
+    line=await readLine();
+    if(Number(line.slice(0,3))!==code)throw new Error('GMAIL_SMTP_BAD_RESPONSE');
+    lines.push(line);
+   }
+   return {code,lines};
+  }
+  async function command(value,allowed){
+   await writer.write(encoder.encode(value+'\r\n'));
+   const response=await readResponse();
+   if(!allowed.includes(response.code))throw new Error('GMAIL_SMTP_'+response.code);
+   return response;
+  }
+  const greeting=await readResponse();
+  if(greeting.code!==220)throw new Error('GMAIL_SMTP_'+greeting.code);
+  await command('EHLO ssfinance.mywebapp.website',[250]);
+  await command('AUTH LOGIN',[334]);
+  await command(gmailBase64(user),[334]);
+  try{await command(gmailBase64(password),[235])}
+  catch(error){if(String(error.message).startsWith('GMAIL_SMTP_5'))throw new Error('GMAIL_SMTP_AUTH_FAILED');throw error}
+  await command('MAIL FROM:<'+user+'>',[250]);
+  await command('RCPT TO:<'+recipient+'>',[250,251]);
+  await command('DATA',[354]);
+  const boundary='=_SSFINANCE_'+crypto.randomUUID().replace(/-/g,'');
+  const fromName=gmailHeader('SSFinance | ระบบสาขาสังคม');
+  const message=[
+   'From: '+fromName+' <'+user+'>',
+   'To: <'+recipient+'>',
+   'Subject: '+gmailHeader(subject),
+   'Date: '+new Date().toUTCString(),
+   'Message-ID: <'+crypto.randomUUID()+'@ssfinance.mywebapp.website>',
+   'MIME-Version: 1.0',
+   'X-Mailer: SSFinance Gmail SMTP',
+   'Content-Type: multipart/alternative; boundary="'+boundary+'"',
+   '',
+   '--'+boundary,
+   'Content-Type: text/plain; charset=UTF-8',
+   'Content-Transfer-Encoding: base64',
+   '',
+   gmailBase64Lines(text),
+   '--'+boundary,
+   'Content-Type: text/html; charset=UTF-8',
+   'Content-Transfer-Encoding: base64',
+   '',
+   gmailBase64Lines(html),
+   '--'+boundary+'--'
+  ].join('\r\n').replace(/(^|\r\n)\./g,'$1..');
+  await writer.write(encoder.encode(message+'\r\n.\r\n'));
+  const sent=await readResponse();
+  if(sent.code!==250)throw new Error('GMAIL_SMTP_'+sent.code);
+  try{await command('QUIT',[221])}catch(_){}
+  return {sent:true,provider:'gmail',content_type:'multipart/alternative'};
+ }catch(error){
+  const message=String(error?.message||error);
+  if(message.startsWith('GMAIL_SMTP_'))throw error;
+  console.error('SSFinance Gmail SMTP connection failed',{name:error?.name||'Error'});
+  throw new Error('GMAIL_SMTP_CONNECTION_FAILED');
+ }finally{
+  try{await socket.close()}catch(_){}
+  try{reader?.releaseLock()}catch(_){}
+  try{writer?.releaseLock()}catch(_){}
+ }
+}
+
 function securityEmailHtml(title,body,code){const esc=value=>String(value||'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));return '<div style="margin:0;padding:28px 12px;background:#fcf8f8;font-family:Arial,Tahoma,sans-serif;color:#30252b"><div style="max-width:520px;margin:auto;padding:30px;border:1px solid #eadfe3;border-radius:18px;background:#fff"><div style="font-size:13px;font-weight:700;letter-spacing:.08em;color:#760d35">SSFINANCE · ระบบสาขาสังคม</div><h2 style="margin:20px 0 10px;color:#760d35">'+esc(title)+'</h2><p style="line-height:1.7;color:#61545a">'+esc(body)+'</p>'+(code?'<div style="margin:24px 0;padding:18px;border-radius:12px;background:#f7e9ed;text-align:center"><div style="font-size:12px;color:#7b626d">รหัสยืนยัน 6 หลัก</div><div style="font-size:32px;font-weight:800;letter-spacing:9px;color:#760d35">'+esc(code)+'</div></div>':'')+'<p style="font-size:12px;line-height:1.6;color:#81747a">หากท่านไม่ได้เป็นผู้ดำเนินการ โปรดละเว้นอีเมลฉบับนี้ และอย่าเปิดเผยรหัสยืนยันแก่ผู้อื่น</p><div style="border-top:1px solid #eee;padding-top:14px;font-size:12px;color:#988b91">ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา</div></div></div>'}
-async function sendSecurityEmail(env,to,subject,text,code=null){if(!env.EMAIL)throw new Error('ระบบส่งอีเมลยังไม่ได้เชื่อมต่อกับ Cloudflare Email Service');return await env.EMAIL.send({from:'no-reply@notify.mywebapp.website',to:String(to),subject:String(subject).slice(0,180),text:String(text),html:securityEmailHtml(subject,text,code)})}
-function emailProviderError(error){const code=String(error?.code||''),message=String(error?.message||'');if(code==='E_RECIPIENT_PLAN_RESTRICTED')return 'บัญชี Cloudflare แผนปัจจุบันอนุญาตให้ส่งอีเมลได้เฉพาะที่อยู่ที่ยืนยันเป็น Destination Address แล้วเท่านั้น กรุณาให้ผู้ดูแลระบบเพิ่มและยืนยันอีเมลนี้ใน Cloudflare หรืออัปเกรด Workers Paid Plan';
- if(code==='E_RECIPIENT_NOT_ALLOWED'||/verified destination|verified only|recipient not allowed|recipient.*verified/i.test(message))return 'ที่อยู่อีเมลนี้ยังไม่ได้รับการยืนยันใน Cloudflare Email Service จึงยังส่งรหัสให้ไม่ได้ กรุณาติดต่อผู้ดูแลระบบเพื่อยืนยัน Destination Address ก่อน';if(code==='E_SENDER_DOMAIN_NOT_AVAILABLE')return 'โดเมนผู้ส่งอีเมลยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ';return 'ไม่สามารถส่งอีเมลได้ในขณะนี้ กรุณาตรวจสอบที่อยู่อีเมลและลองใหม่อีกครั้ง'+(message?' ('+message.slice(0,180)+')':'')}
-async function sendEmailToUserIds(env,userIds,title,body){if(!env.EMAIL)return {sent:0,failed:0,skipped:(userIds||[]).length,available:false};const ids=[...new Set((userIds||[]).map(String).filter(Boolean))];if(!ids.length)return {sent:0,failed:0,skipped:0,available:true};let sent=0,failed=0,skipped=0;for(let start=0;start<ids.length;start+=40){const batch=ids.slice(start,start+40);const rows=await env.DB.prepare("SELECT s.user_id,s.email_address FROM user_security_settings s JOIN users u ON u.id=s.user_id WHERE u.active=1 AND s.email_verified_at IS NOT NULL AND s.email_address IS NOT NULL AND s.email_notifications_enabled=1 AND s.user_id IN ("+batch.map(()=>'?').join(',')+")").bind(...batch).all();const recipients=rows.results||[];skipped+=batch.length-recipients.length;for(const recipient of recipients){try{await sendSecurityEmail(env,recipient.email_address,title,body);sent++}catch(error){failed++;console.error('SSFinance email delivery failed',{user_id:recipient.user_id,code:error?.code||'EMAIL_SEND_FAILED',message:String(error?.message||error).slice(0,180)})}}}return {sent,failed,skipped,available:true}}
+async function sendSecurityEmail(env,to,subject,text,code=null){if(!gmailIsConfigured(env))throw new Error('GMAIL_SMTP_NOT_CONFIGURED');return await sendGmailHtmlEmail(env,to,subject,text,securityEmailHtml(subject,text,code))}
+function emailProviderError(error){
+ const code=String(error?.message||error?.code||'');
+ if(code==='GMAIL_SMTP_NOT_CONFIGURED')return 'ระบบยังไม่ได้ตั้งค่า Gmail SMTP กรุณาให้ผู้ดูแลระบบเพิ่ม GMAIL_SMTP_USER และ GMAIL_SMTP_APP_PASSWORD ใน Worker Secrets';
+ if(code==='GMAIL_SMTP_APP_PASSWORD_FORMAT')return 'รูปแบบ Google App Password ไม่ถูกต้อง ต้องใช้รหัสแอป 16 หลักจาก Google';
+ if(code==='GMAIL_SMTP_AUTH_FAILED')return 'เข้าสู่ระบบ Gmail SMTP ไม่สำเร็จ กรุณาตรวจสอบ Gmail address และ App Password รวมถึงเปิดใช้การยืนยันตัวตนสองขั้นตอนในบัญชี Google';
+ if(code==='GMAIL_SMTP_INVALID_ADDRESS')return 'ที่อยู่อีเมลผู้ส่งหรือผู้รับไม่ถูกต้อง';
+ if(/^GMAIL_SMTP_5(0[0-9]|3[0-9]|5[0-9])$/.test(code))return 'Gmail ปฏิเสธการส่งอีเมล กรุณาตรวจสอบบัญชีผู้ส่งและที่อยู่อีเมลปลายทาง';
+ if(code==='GMAIL_SMTP_CONNECTION_FAILED'||code==='GMAIL_SMTP_CONNECTION_CLOSED')return 'ไม่สามารถเชื่อมต่อ Gmail SMTP ได้ กรุณาลองใหม่ภายหลัง';
+ return 'ไม่สามารถส่งอีเมลผ่าน Gmail ได้ในขณะนี้ กรุณาตรวจสอบการตั้งค่าแล้วลองใหม่อีกครั้ง';
+}
+async function sendEmailToUserIds(env,userIds,title,body){if(!gmailIsConfigured(env))return {sent:0,failed:0,skipped:(userIds||[]).length,available:false};const ids=[...new Set((userIds||[]).map(String).filter(Boolean))];if(!ids.length)return {sent:0,failed:0,skipped:0,available:true};let sent=0,failed=0,skipped=0;for(let start=0;start<ids.length;start+=40){const batch=ids.slice(start,start+40);const rows=await env.DB.prepare("SELECT s.user_id,s.email_address FROM user_security_settings s JOIN users u ON u.id=s.user_id WHERE u.active=1 AND s.email_verified_at IS NOT NULL AND s.email_address IS NOT NULL AND s.email_notifications_enabled=1 AND s.user_id IN ("+batch.map(()=>'?').join(',')+")").bind(...batch).all();const recipients=rows.results||[];skipped+=batch.length-recipients.length;for(const recipient of recipients){try{await sendSecurityEmail(env,recipient.email_address,title,body);sent++}catch(error){failed++;console.error('SSFinance email delivery failed',{user_id:recipient.user_id,code:error?.code||'EMAIL_SEND_FAILED',message:String(error?.message||error).slice(0,180)})}}}return {sent,failed,skipped,available:true}}
 async function sendEmailToAllActiveUsers(env,title,body){const rows=await env.DB.prepare('SELECT id FROM users WHERE active=1').all();return sendEmailToUserIds(env,(rows.results||[]).map(x=>x.id),title,body)}
 async function createLoginSessionResponse(env,user,remember){const token=crypto.randomUUID()+crypto.randomUUID(),maxAge=remember?604800:86400,expires=Math.floor(Date.now()/1000)+maxAge;await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,'login','session',null).run();const headers=new Headers({'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});headers.append('Set-Cookie',COOKIE+'='+token+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Lax');return new Response(JSON.stringify({ok:true,redirect:'/?login=success'}),{status:200,headers})}
 async function userFor(request,env){const c=request.headers.get('Cookie')||'';const token=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!token)return null;const h=await digest(token);const row=await env.DB.prepare('SELECT u.id,u.username,u.display_name,u.student_id,u.role,s.expires_at,EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AS is_developer FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.active=1').bind(h).first();if(!row||row.expires_at<Math.floor(Date.now()/1000)){if(row)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(h).run();return null}row.is_developer=Number(row.is_developer)===1;return row}
@@ -2470,13 +2591,13 @@ if(url.pathname==='/api/security/2fa/toggle'&&request.method==='POST'){
 if(url.pathname==='/api/email/status'&&request.method==='GET'){
  await env.DB.prepare('INSERT OR IGNORE INTO user_security_settings(user_id) VALUES(?)').bind(u.id).run();
  const row=await env.DB.prepare('SELECT email_address,email_verified_at,email_link_method,email_notifications_enabled FROM user_security_settings WHERE user_id=?').bind(u.id).first();
- return json({linked:!!row?.email_verified_at&&!!row?.email_address,email_address:row?.email_address||null,verified:!!row?.email_verified_at,method:row?.email_link_method||null,notifications_enabled:Number(row?.email_notifications_enabled??1)===1,email_service_available:!!env.EMAIL,delivery_notice:'บัญชี Cloudflare ปัจจุบันอนุญาตให้ส่งไปยังอีเมลที่ยืนยันเป็น Destination Address ใน Cloudflare Email Service เท่านั้น'});
+ return json({linked:!!row?.email_verified_at&&!!row?.email_address,email_address:row?.email_address||null,verified:!!row?.email_verified_at,method:row?.email_link_method||null,notifications_enabled:Number(row?.email_notifications_enabled??1)===1,email_service_available:gmailIsConfigured(env),email_service_provider:'Gmail SMTP',delivery_notice:gmailIsConfigured(env)?'ระบบส่งอีเมลผ่าน Gmail SMTP ด้วย Google App Password (SSL/TLS พอร์ต 465)':'ยังไม่ได้ตั้งค่า Gmail SMTP กรุณาให้ผู้ดูแลระบบเพิ่ม GMAIL_SMTP_USER และ GMAIL_SMTP_APP_PASSWORD ใน Worker Secrets'});
 }
 if(url.pathname==='/api/email/google/config'&&request.method==='GET')return json({client_id:String(env.GOOGLE_CHAT_OAUTH_CLIENT_ID||'')});
 if(url.pathname==='/api/email/otp/request'&&request.method==='POST'){
  const value=await request.json().catch(()=>({})),email=String(value.email||'').trim().toLowerCase(),parts=email.split('@');
  if(email.length>254||parts.length!==2||!parts[0]||parts[1].length<3||!parts[1].includes('.')||/\s/.test(email))return json({message:'กรุณากรอกที่อยู่อีเมลให้ถูกต้อง'},400);
- if(!env.EMAIL)return json({message:'ระบบส่งอีเมลยังไม่ได้เชื่อมต่อ กรุณาติดต่อผู้ดูแลระบบ'},503);
+ if(!gmailIsConfigured(env))return json({message:'ระบบยังไม่ได้ตั้งค่า Gmail SMTP กรุณาให้ผู้ดูแลระบบเพิ่ม GMAIL_SMTP_USER และ GMAIL_SMTP_APP_PASSWORD ใน Worker Secrets'},503);
  const current=await env.DB.prepare('SELECT email_verified_at FROM user_security_settings WHERE user_id=?').bind(u.id).first();
  if(current?.email_verified_at)return json({message:'บัญชีนี้ผูกอีเมลแล้ว หากต้องการเปลี่ยนแปลงกรุณาติดต่อผู้ดูแลระบบ'},409);
  const used=await env.DB.prepare('SELECT user_id FROM user_security_settings WHERE email_address=? AND user_id<>? AND email_verified_at IS NOT NULL').bind(email,u.id).first();
