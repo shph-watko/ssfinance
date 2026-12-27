@@ -751,7 +751,7 @@ async function renderAnnouncements(){
  document.getElementById('saveAnnouncementTemplate').onclick=async event=>{
   const save=event.currentTarget,name=document.getElementById('announcementTemplateName').value.trim();
   if(!name){notify('กรุณาระบุชื่อเทมเพลต','error');return}
-  if(audience.value==='users'){notify('เทมเพลตบันทึกกลุ่มผู้ใช้เป็นรายบุคคลไม่ได้ กรุณาเลือกทุกคนหรือกลุ่มสิทธิ์','error');return}
+  if(audience.value==='users'){notify('เทมเพลตบันทึกกลุ่มผู้ใช้เป็นรายบุคคลไม่ได้ กรุณาเลือกทุกคนหรือกลุ่มสิทธิ์','error');return}if(audience.value==='roles'&&!selectedAnnouncementRoles().length){notify('กรุณาเลือกระดับสิทธิ์อย่างน้อยหนึ่งรายการก่อนบันทึกเทมเพลต','error');return}
   const payload={id:form.dataset.templateId||undefined,name,title:form.elements.title.value.trim(),body:form.elements.body.value.trim(),button_label:form.elements.button_label.value.trim(),button_type:type.value,button_target:type.value==='internal'?form.elements.internal_target.value:type.value==='external'?form.elements.external_target.value:'',audience_type:audience.value,audience_roles:audience.value==='roles'?selectedAnnouncementRoles():[]};
   save.disabled=true;try{await api('/announcement-templates',{method:'POST',body:JSON.stringify(payload)});notify('บันทึกเทมเพลตเรียบร้อยแล้ว');await renderAnnouncements()}catch(error){notify(error.message||'บันทึกเทมเพลตไม่สำเร็จ','error')}finally{save.disabled=false}
  };
@@ -970,7 +970,7 @@ async function renderWebPushManager(){
  });
  document.getElementById('saveWebPushTemplate').onclick=async event=>{
   const save=event.currentTarget,name=document.getElementById('webPushTemplateName').value.trim();
-  if(!name){notify('กรุณาระบุชื่อเทมเพลต','error');return}
+  if(!name){notify('กรุณาระบุชื่อเทมเพลต','error');return}if(audience.value==='roles'&&!selectedRoles().length){notify('กรุณาเลือกระดับสิทธิ์อย่างน้อยหนึ่งรายการก่อนบันทึกเทมเพลต','error');return}
   const payload={id:form.dataset.templateId||undefined,name,title:form.elements.title.value.trim(),body:form.elements.body.value.trim(),target_type:type.value,target_value:type.value==='internal'?form.elements.internal_target.value:form.elements.external_target.value,audience_roles:audience.value==='roles'?selectedRoles():[]};
   save.disabled=true;
   try{const result=await api('/web-push/templates',{method:'POST',body:JSON.stringify(payload)});notify('บันทึกเทมเพลตเรียบร้อยแล้ว');await renderWebPushManager()}
@@ -2602,7 +2602,7 @@ if(url.pathname==='/api/announcement-templates'&&request.method==='POST'){
  let roles=Array.isArray(v.audience_roles)?[...new Set(v.audience_roles.map(String))]:[];
  const allowedRoles=['president','vice_president','treasurer','member'],allowedViews=['dashboard','finance','contributions','reimbursements','projects','documents','reports','members','settings','audit','announcements'];
  if(!name||name.length>100||!title||title.length>180||!body||body.length>12000)return json({message:'กรุณาระบุชื่อเทมเพลต หัวข้อ และรายละเอียดให้ถูกต้อง'},400);
- if(!['all','roles'].includes(audienceType)||roles.some(role=>!allowedRoles.includes(role)))return json({message:'เทมเพลตเก็บกลุ่มเป้าหมายได้เฉพาะทุกคนหรือระดับสิทธิ์ กรุณาตรวจสอบอีกครั้ง'},400);
+ if(!['all','roles'].includes(audienceType)||roles.some(role=>!allowedRoles.includes(role))||(audienceType==='roles'&&!roles.length))return json({message:'เทมเพลตเก็บกลุ่มเป้าหมายได้เฉพาะทุกคนหรือระดับสิทธิ์ กรุณาตรวจสอบอีกครั้ง'},400);
  if(audienceType==='roles'&&!roles.length)return json({message:'กรุณาเลือกอย่างน้อยหนึ่งระดับสิทธิ์'},400);
  if(audienceType==='all')roles=[];
  if(!['none','internal','external'].includes(buttonType)||(buttonType!=='none'&&!buttonLabel)||(buttonType==='internal'&&!allowedViews.includes(buttonTarget)))return json({message:'การตั้งค่าปุ่มและเมนูปลายทางไม่ถูกต้อง'},400);
