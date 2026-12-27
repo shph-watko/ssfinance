@@ -982,7 +982,7 @@ async function renderWebPushManager(){
   if(!ok)return;try{await api('/web-push/templates/'+button.dataset.webpushTemplateDelete,{method:'DELETE'});await renderWebPushManager()}catch(error){notify(error.message||'ลบเทมเพลตไม่สำเร็จ','error')}
  });
  form.onsubmit=async event=>{event.preventDefault();button.disabled=true;try{
-  const payload=new FormData(form);payload.delete('internal_target');payload.delete('external_target');payload.delete('web_push_role');payload.set('target_value',type.value==='internal'?form.elements.internal_target.value:form.elements.external_target.value);payload.set('audience_roles',JSON.stringify(audience.value==='roles'?selectedRoles():[]));
+  const payload=new FormData(form);payload.delete('internal_target');payload.delete('external_target');payload.delete('web_push_role');payload.set('audience_type',audience.value);payload.set('target_value',type.value==='internal'?form.elements.internal_target.value:form.elements.external_target.value);payload.set('audience_roles',JSON.stringify(audience.value==='roles'?selectedRoles():[]));
   const response=await fetch('/api/web-push/send',{method:'POST',credentials:'include',body:payload}),result=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(result.message||'ส่ง Web Push ไม่สำเร็จ');
   await Swal.fire({icon:'success',title:'ส่งการแจ้งเตือนแล้ว',text:'ส่งสำเร็จ '+Number(result.sent||0)+' เครื่อง'+(result.failed?' · ไม่สำเร็จ '+Number(result.failed)+' เครื่อง':''),confirmButtonColor:'#760d35'});
@@ -2374,9 +2374,10 @@ if(url.pathname==='/api/push/public-key'&&request.method==='GET'){
  if(url.pathname==='/api/web-push/send'&&request.method==='POST'){
   if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ส่ง Web Push ได้'},403);
   const form=await request.formData(),title=String(form.get('title')||'').trim(),body=String(form.get('body')||'').trim(),targetType=String(form.get('target_type')||'internal'),targetValue=String(form.get('target_value')||'').trim(),file=form.get('image');
-  let audienceRoles=[];try{audienceRoles=JSON.parse(String(form.get('audience_roles')||'[]'))}catch(_){return json({message:'ข้อมูลกลุ่มเป้าหมายไม่ถูกต้อง'},400)}
+  const audienceType=String(form.get('audience_type')||'all');let audienceRoles=[];try{audienceRoles=JSON.parse(String(form.get('audience_roles')||'[]'))}catch(_){return json({message:'ข้อมูลกลุ่มเป้าหมายไม่ถูกต้อง'},400)}
   const allowedAudienceRoles=['super_admin','president','vice_president','treasurer','member'];audienceRoles=[...new Set(Array.isArray(audienceRoles)?audienceRoles.map(String):[])];
-  if(audienceRoles.some(role=>!allowedAudienceRoles.includes(role)))return json({message:'กรุณาเลือกระดับสิทธิ์ผู้รับให้ถูกต้อง'},400);
+  if(!['all','roles'].includes(audienceType)||audienceRoles.some(role=>!allowedAudienceRoles.includes(role))||(audienceType==='roles'&&!audienceRoles.length))return json({message:'กรุณาเลือกกลุ่มเป้าหมายและระดับสิทธิ์ให้ถูกต้อง'},400);
+  if(audienceType==='all')audienceRoles=[];
   if(!title||title.length>150||!body||body.length>1800)return json({message:'กรุณากรอกหัวข้อไม่เกิน 150 ตัวอักษรและรายละเอียดไม่เกิน 1,800 ตัวอักษร'},400);
   const allowedViews=['dashboard','projects','contributions','reimbursements'];
   let targetUrl='';
