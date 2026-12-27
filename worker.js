@@ -2568,6 +2568,32 @@ if(url.pathname==='/api/financial-years/import'&&request.method==='POST'){
  await env.DB.prepare('INSERT INTO financial_year_imports(id,source_year,target_year,resource,source_record_id,new_record_id,imported_by) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),year,targetYear,resource,recordId,newId,u.id).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'import','financial_year_'+resource,newId,JSON.stringify({source_year:year,target_year:targetYear,source_record_id:recordId})).run();return json({ok:true,id:newId});
 }
+if(url.pathname==='/api/announcement-templates'&&request.method==='GET'){
+ if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ดูเทมเพลตการแจ้งเตือน'},403);
+ const rows=await env.DB.prepare('SELECT id,name,title,body,button_label,button_type,button_target,audience_type,audience_roles,created_at,updated_at FROM system_announcement_templates ORDER BY name COLLATE NOCASE').all();
+ return json({items:(rows.results||[]).map(item=>({...item,audience_roles:(()=>{try{return JSON.parse(item.audience_roles||'[]')}catch(_){return []}})()}))});
+}
+if(url.pathname==='/api/announcement-templates'&&request.method==='POST'){
+ if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์จัดการเทมเพลตการแจ้งเตือน'},403);
+ const v=await request.json().catch(()=>({})),id=String(v.id||crypto.randomUUID()),name=String(v.name||'').trim(),title=String(v.title||'').trim(),body=String(v.body||'').trim(),buttonLabel=String(v.button_label||'').trim(),buttonType=String(v.button_type||'none'),buttonTarget=String(v.button_target||'').trim(),audienceType=String(v.audience_type||'all');
+ let roles=Array.isArray(v.audience_roles)?[...new Set(v.audience_roles.map(String))]:[];
+ const allowedRoles=['president','vice_president','treasurer','member'],allowedViews=['dashboard','finance','contributions','reimbursements','projects','documents','reports','members','settings','audit','announcements'];
+ if(!name||name.length>100||!title||title.length>180||!body||body.length>12000)return json({message:'กรุณาระบุชื่อเทมเพลต หัวข้อ และรายละเอียดให้ถูกต้อง'},400);
+ if(!['all','roles'].includes(audienceType)||roles.some(role=>!allowedRoles.includes(role)))return json({message:'เทมเพลตเก็บกลุ่มเป้าหมายได้เฉพาะทุกคนหรือระดับสิทธิ์ กรุณาตรวจสอบอีกครั้ง'},400);
+ if(audienceType==='roles'&&!roles.length)return json({message:'กรุณาเลือกอย่างน้อยหนึ่งระดับสิทธิ์'},400);
+ if(audienceType==='all')roles=[];
+ if(!['none','internal','external'].includes(buttonType)||(buttonType!=='none'&&!buttonLabel)||(buttonType==='internal'&&!allowedViews.includes(buttonTarget)))return json({message:'การตั้งค่าปุ่มและเมนูปลายทางไม่ถูกต้อง'},400);
+ if(buttonType==='external'){try{const target=new URL(buttonTarget);if(target.protocol!=='https:'||target.username||target.password)throw new Error('invalid')}catch(_){return json({message:'URL ภายนอกของเทมเพลตต้องเป็น HTTPS'},400)}}
+ if(buttonType==='none'&&buttonTarget)return json({message:'ไม่ต้องระบุปลายทางเมื่อไม่ใช้ปุ่ม'},400);
+ await env.DB.prepare('INSERT INTO system_announcement_templates(id,name,title,body,button_label,button_type,button_target,audience_type,audience_roles,created_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET name=excluded.name,title=excluded.title,body=excluded.body,button_label=excluded.button_label,button_type=excluded.button_type,button_target=excluded.button_target,audience_type=excluded.audience_type,audience_roles=excluded.audience_roles,updated_at=CURRENT_TIMESTAMP').bind(id,name,title,body,buttonLabel||null,buttonType,buttonTarget||null,audienceType,JSON.stringify(roles),u.id).run();
+ return json({ok:true,id});
+}
+const announcementTemplateDelete=url.pathname.match(/^\/api\/announcement-templates\/([a-f0-9-]{36})$/i);
+if(announcementTemplateDelete&&request.method==='DELETE'){
+ if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ลบเทมเพลตการแจ้งเตือน'},403);
+ const result=await env.DB.prepare('DELETE FROM system_announcement_templates WHERE id=?').bind(announcementTemplateDelete[1]).run();
+ return json({ok:true,deleted:Number(result.meta?.changes||0)});
+}
 if(url.pathname==='/api/announcements'&&request.method==='GET'){
  const isAdmin=u.role==='super_admin';
  const rows=await env.DB.prepare("SELECT a.*,CASE WHEN r.user_id IS NULL THEN 0 ELSE 1 END is_read,(SELECT GROUP_CONCAT(us.display_name,'、') FROM announcement_recipients ar JOIN users us ON us.id=ar.user_id WHERE ar.announcement_id=a.id) recipient_names FROM system_announcements a JOIN users u ON u.id=? LEFT JOIN announcement_reads r ON r.announcement_id=a.id AND r.user_id=? WHERE a.active=1 AND (?=1 OR a.audience_type='all' OR (a.audience_type='roles' AND instr(','||replace(replace(a.audience_roles,'[',''),']','')||',',','||char(34)||u.role||char(34)||',')>0) OR (a.audience_type='users' AND EXISTS(SELECT 1 FROM announcement_recipients ar WHERE ar.announcement_id=a.id AND ar.user_id=?))) ORDER BY a.published_at DESC,a.created_at DESC LIMIT 100").bind(u.id,u.id,isAdmin?1:0,u.id).all();
