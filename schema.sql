@@ -209,3 +209,21 @@ CREATE TABLE IF NOT EXISTS web_push_notifications (
  image_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_web_push_notifications_created ON web_push_notifications(created_at DESC);
+
+
+-- Maintenance scheduling and notification state
+CREATE TABLE IF NOT EXISTS system_maintenance (
+ id INTEGER PRIMARY KEY CHECK (id=1),
+ enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+ start_at INTEGER,
+ end_at INTEGER,
+ no_end INTEGER NOT NULL DEFAULT 0 CHECK (no_end IN (0,1)),
+ image_key TEXT,
+ image_type TEXT,
+ updated_by TEXT,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ end_notified_at INTEGER,
+ start_notified_at TEXT,
+ CHECK (no_end=1 OR end_at IS NULL OR start_at IS NULL OR end_at>start_at)
+);
+INSERT OR IGNORE INTO system_maintenance(id,enabled,start_at,end_at,no_end) VALUES(1,0,NULL,NULL,0);
