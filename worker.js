@@ -1984,10 +1984,7 @@ function notifyWebPush(env,ctx,payload){
  if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
 }
 function notifyAllChannels(env,ctx,googleMessage,pushMessage){
- notifyGoogleChat(env,ctx,googleMessage);
- const task=sendWebPushToAll(env,pushMessage||{title:googleMessage?.title||'SSFinance',body:googleMessage?.text||googleMessage?.subtitle||'',url:'/'})
-  .catch(error=>{console.error('SSFinance Web Push broadcast failed',{title:pushMessage?.title||googleMessage?.title,message:error?.message});return {sent:0,failed:1,error:true}});
- if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
+ return notifyGoogleChat(env,ctx,{...googleMessage,_push:pushMessage||null});
 }
 function thaiMaintenanceDate(value){return value?new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'long',timeStyle:'short',hourCycle:'h23'}).format(new Date(Number(value)))+' น.':'ไม่ได้กำหนด'}
 async function processMaintenanceEnd(env,ctx){
@@ -2000,7 +1997,11 @@ async function processMaintenanceEnd(env,ctx){
  return {ended:true};
 }
 function notifyGoogleChat(env,ctx,message){
- const task=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
+ const push=message?._push||{};
+ const plain=String(message?.text||'').replace(/\\*|_/g,' ').replace(/\\n{2,}/g,'\\n').trim().replace(/^SSFinance\\s*\\|[^\\n]*\\n?/i,'').slice(0,900);
+ const pushTask=sendWebPushToAll(env,{title:String(push.title||message?.title||'ประกาศจาก SSFinance'),body:String(push.body||plain||message?.subtitle||'มีประกาศใหม่จาก SSFinance'),url:String(push.url||'/'),tag:String(push.tag||'ssfinance-'+String(message?.title||'notice').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,'-').slice(0,50)),...(push.image?{image:push.image}:{})}).catch(error=>{console.error('Web Push notification failed',{title:message?.title,message:error?.message});return {sent:0,failed:1,error:true}});
+ const chatTask=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
+ const task=Promise.all([chatTask,pushTask]);
  if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
 }
 function contributionReminderMessage(reminderDate,slot,people){
