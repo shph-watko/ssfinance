@@ -246,3 +246,28 @@ CREATE TABLE IF NOT EXISTS system_announcement_templates (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_system_announcement_templates_name ON system_announcement_templates(name);
+
+-- Account security, TOTP two-factor authentication, and verified email linking
+CREATE TABLE IF NOT EXISTS user_security_settings (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ totp_secret_enc TEXT, totp_pending_secret_enc TEXT, totp_pending_at INTEGER,
+ totp_confirmed_at INTEGER, totp_enabled INTEGER NOT NULL DEFAULT 0 CHECK(totp_enabled IN (0,1)),
+ email_address TEXT, email_verified_at INTEGER, email_google_sub TEXT,
+ email_link_method TEXT CHECK(email_link_method IS NULL OR email_link_method IN ('otp','google')),
+ email_notifications_enabled INTEGER NOT NULL DEFAULT 1 CHECK(email_notifications_enabled IN (0,1)),
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_security_email_unique ON user_security_settings(email_address) WHERE email_address IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_security_google_sub_unique ON user_security_settings(email_google_sub) WHERE email_google_sub IS NOT NULL;
+CREATE TABLE IF NOT EXISTS email_otp_challenges (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ email_address TEXT NOT NULL, otp_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0, consumed_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_email_otp_user_time ON email_otp_challenges(user_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS login_2fa_challenges (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ remember INTEGER NOT NULL DEFAULT 0 CHECK(remember IN (0,1)), expires_at INTEGER NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_login_2fa_expiry ON login_2fa_challenges(expires_at);
