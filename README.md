@@ -29,3 +29,18 @@ Published UI snapshots are stored in the existing `ssfinance-files` R2 bucket. T
 The maintenance page uses the existing login form and blocks non-developer sessions only while the configured maintenance window is active. The developer can still log in and use the application. Upload the maintenance illustration from the Developer console after deployment; PNG, JPEG, and WebP are accepted up to 5 MB.
 
 The Developer account is provisioned directly in D1 with a PBKDF2 password hash. Never commit its password or a plaintext credential to this repository.
+
+
+## Progressive Web App and Web Push
+
+The application serves a root-scoped web app manifest, service worker, and application icon. Users can install SSFinance on supported browsers; iPhone and iPad users are shown the Safari "Add to Home Screen" steps. Notification permission is requested only after the user explicitly enables Web Push from the install page.
+
+The VAPID key pair is generated on first use and stored encrypted in D1 using the existing GOOGLE_CHAT_ENCRYPTION_KEY secret. Device subscriptions are stored per user in web_push_subscriptions; administrator-authored announcements and delivery totals are recorded in web_push_notifications. Automated public announcements are fanned out once to both Google Chat and subscribed Web Push devices.
+
+The Developer console broadcasts the maintenance schedule immediately when it is saved. The Worker checks the configured end time each minute and broadcasts the service-restored message once when the maintenance window ends.
+
+Apply the additive D1 migrations when setting up a fresh database:
+
+```bash
+npx wrangler d1 migrations apply ssfinance --remote
+```
