@@ -1,3 +1,4 @@
+import { connect } from 'cloudflare:sockets';
 const COOKIE = "ssfinance_session";
 let html = `<!doctype html>
 <html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ระบบสาขาสังคม | SSFinance</title>
@@ -1581,7 +1582,6 @@ async function sendGmailHtmlEmail(env,to,subject,text,html){
  if(!password)throw new Error('GMAIL_SMTP_NOT_CONFIGURED');
  const recipient=gmailAddress(to);
  if(!/^[A-Za-z0-9]{16}$/.test(password))throw new Error('GMAIL_SMTP_APP_PASSWORD_FORMAT');
- const {connect}=await import('cloudflare:sockets');
  const socket=connect({hostname:'smtp.gmail.com',port:465},{secureTransport:'on'});
  let reader,writer;
  try{
