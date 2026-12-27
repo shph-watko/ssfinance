@@ -1217,7 +1217,7 @@ const PWA_ICON_SVG="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 
 const PWA_SERVICE_WORKER="self.addEventListener('install',function(event){self.skipWaiting()});\nself.addEventListener('activate',function(event){event.waitUntil(self.clients.claim())});\nself.addEventListener('push',function(event){\n let data={};try{data=event.data?event.data.json():{}}catch(_){data={body:event.data?event.data.text():''}}\n const title=String(data.title||'SSFinance | ระบบสาขาสังคม');\n const options={body:String(data.body||'มีประกาศใหม่จากระบบ SSFinance'),icon:'/pwa-icon.svg',badge:'/pwa-icon.svg',image:data.image||undefined,tag:String(data.tag||'ssfinance-notice'),renotify:false,data:{url:String(data.url||'/')},timestamp:Date.now()};\n event.waitUntil(self.registration.showNotification(title,options));\n});\nself.addEventListener('notificationclick',function(event){\n event.notification.close();\n const target=String(event.notification.data&&event.notification.data.url||'/');\n event.waitUntil((async function(){\n  let url;try{url=new URL(target,self.location.origin)}catch(_){url=new URL('/',self.location.origin)}\n  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});\n  const existing=windows.find(function(client){return new URL(client.url).origin===self.location.origin});\n  if(existing){await existing.navigate(url.href);return existing.focus()}\n  return self.clients.openWindow(url.href);\n })());\n});";
 const DEVELOPER_USERNAME='Ponlabatssk5428';
 const DEVELOPER_ROLES=['super_admin','president','vice_president','treasurer','finance_officer','auditor','member'];
-async function maintenanceConfig(env){const row=await env.DB.prepare('SELECT enabled,start_at,end_at,no_end,image_key,image_type,updated_at FROM system_maintenance WHERE id=1').first();return row||{enabled:0,start_at:null,end_at:null,no_end:0,image_key:null,image_type:null}}
+async function maintenanceConfig(env){const row=await env.DB.prepare('SELECT enabled,start_at,end_at,no_end,image_key,image_type,updated_at,end_notified_at,start_notified_at FROM system_maintenance WHERE id=1').first();return row||{enabled:0,start_at:null,end_at:null,no_end:0,image_key:null,image_type:null,end_notified_at:null,start_notified_at:null}}
 function maintenanceIsActive(config,now=Date.now()){return !!(config&&Number(config.enabled)===1&&Number(config.start_at||0)<=now&&(Number(config.no_end)===1||Number(config.end_at||0)>now))}
 function maintenancePage(baseHtml,config){
  const dateText=value=>value?new Intl.DateTimeFormat('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'long',timeStyle:'short',hourCycle:'h23'}).format(new Date(Number(value)))+' น.':'-';
@@ -1962,7 +1962,7 @@ async function webPushAuthorization(env,endpoint,keys){
  return 'vapid t='+signingInput+'.'+webPushB64UrlEncode(signature)+', k='+keys.public_key;
 }
 async function sendWebPushToSubscription(env,subscription,payload){
- if(!String(subscription.endpoint||'').startsWith('https://'))throw new Error('ปลายทาง Web Push ไม่ถูกต้อง');
+ if(!validWebPushEndpoint(subscription.endpoint))throw new Error('ปลายทาง Web Push ไม่ถูกต้องหรือไม่ใช่บริการแจ้งเตือนที่รองรับ');
  const keys=await getWebPushVapidKeys(env);
  const body=await webPushEncryptPayload(subscription,payload);
  const authorization=await webPushAuthorization(env,subscription.endpoint,keys);
@@ -2060,12 +2060,7 @@ async function processMaintenanceEnd(env,ctx){
  return {ended:true};
 }
 function notifyGoogleChat(env,ctx,message){
- const rawText=String(message?.text||'').replace(/\*|_/g,' ').replace(/\n{2,}/g,'\n').trim();
- const fields=(message?.fields||[]).map(x=>String(x.label||'')+': '+String(x.value||''));
- const body=(rawText||fields.join(' · ')||String(message?.subtitle||'มีประกาศใหม่จาก SSFinance')).replace(/^SSFinance\s*\|[^\n]*\n?/i,'').slice(0,900);
- const pushTask=sendWebPushToAll(env,{title:String(message?.title||'ประกาศจาก SSFinance'),body,url:'/',tag:'ssfinance-'+String(message?.title||'notice').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,'-').slice(0,50)}).catch(error=>{console.error('Web Push notification failed',{title:message?.title,message:error?.message});return {sent:0,error:true}});
- const chatTask=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
- const task=Promise.all([chatTask,pushTask]);
+ const task=sendGoogleChat(env,message).catch(error=>{console.error('Google Chat notification failed',{title:message?.title,message:error?.message});return {sent:false,error:true}});
  if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
 }
 function contributionReminderMessage(reminderDate,slot,people){
@@ -2353,8 +2348,13 @@ if(url.pathname.startsWith('/api/developer/')){
  if(url.pathname==='/api/developer/maintenance'&&request.method==='POST'){
   const values=await request.json().catch(()=>({})),enabled=values.enabled?1:0,noEnd=values.no_end?1:0,startAt=Number(values.start_at),endAt=noEnd?null:Number(values.end_at);
   if(!Number.isFinite(startAt)||startAt<0||(!noEnd&&(!Number.isFinite(endAt)||endAt<=startAt)))return json({message:'กรุณาระบุเวลาเริ่มต้นและเวลาสิ้นสุดให้ถูกต้อง'},400);
-  await env.DB.prepare("INSERT INTO system_maintenance(id,enabled,start_at,end_at,no_end,updated_by,updated_at) VALUES(1,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,start_at=excluded.start_at,end_at=excluded.end_at,no_end=excluded.no_end,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP").bind(enabled,startAt,endAt,noEnd,u.id).run();
+  await env.DB.prepare("INSERT INTO system_maintenance(id,enabled,start_at,end_at,no_end,updated_by,updated_at,end_notified_at,start_notified_at) VALUES(1,?,?,?,?,?,CURRENT_TIMESTAMP,NULL,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,start_at=excluded.start_at,end_at=excluded.end_at,no_end=excluded.no_end,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP,end_notified_at=NULL,start_notified_at=excluded.start_notified_at").bind(enabled,startAt,endAt,noEnd,u.id,enabled?new Date().toISOString():null).run();
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'update','system_maintenance',JSON.stringify({enabled,start_at:startAt,end_at:endAt,no_end:!!noEnd})).run();
+  if(enabled){
+   const detail='กำหนดการปิดปรับปรุงระบบ SSFinance\nเริ่มปิดปรับปรุง: '+thaiMaintenanceDate(startAt)+(noEnd?'\nสิ้นสุด: ไม่มีกำหนด':'\nสิ้นสุดการปิดปรับปรุง: '+thaiMaintenanceDate(endAt));
+   const title='แจ้งกำหนดการปิดปรับปรุงระบบ';
+   notifyAllChannels(env,ctx,{mode:'text',title,text:'*SSFinance | แจ้งข่าวสารสาขา*\n'+detail+'\nระบบจะแจ้งให้ทราบอีกครั้งเมื่อสิ้นสุดการปรับปรุง'},{title,body:detail,url:'/',tag:'ssfinance-maintenance-scheduled'});
+  }
   return json({ok:true,active:maintenanceIsActive(await maintenanceConfig(env))});
  }
  if(url.pathname==='/api/developer/maintenance/image'&&request.method==='POST'){
