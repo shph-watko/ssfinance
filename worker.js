@@ -1949,7 +1949,7 @@ async function webPushEncryptPayload(subscription,payload){
  const aesKey=await crypto.subtle.importKey('raw',cek,{name:'AES-GCM'},false,['encrypt']);
  const clear=webPushConcat(new TextEncoder().encode(JSON.stringify(payload)),new Uint8Array([2]));
  const ciphertext=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,tagLength:128},aesKey,clear));
- const header=new Uint8Array([0,0,16,0,65]);
+ const header=new Uint8Array([0,0,16,0,serverPublic.length]);
  return webPushConcat(salt,header,serverPublic,ciphertext);
 }
 async function webPushAuthorization(env,endpoint,keys){
@@ -2025,7 +2025,7 @@ async function sendWebPushNotification(env,subscription,payload){
  if(!response.ok)throw new Error('Push service HTTP '+response.status+' '+(await response.text()).slice(0,180));
  return {sent:true,status:response.status};
 }
-async function sendWebPushToAll(env,payload){
+async function sendWebPushToAllLegacy(env,payload){
  if(!env.PUSH_VAPID_PRIVATE_JWK)return {sent:0,failed:0,skipped:true,reason:'vapid_not_configured'};
  const rows=await env.DB.prepare('SELECT id,user_id,endpoint,p256dh,auth,expiration_time FROM web_push_subscriptions WHERE expiration_time IS NULL OR expiration_time>?').bind(Date.now()).all();
  const subscriptions=rows.results||[];let sent=0,failed=0,removed=0;
@@ -2166,11 +2166,11 @@ export default {async scheduled(controller,env,ctx){
   if((created.meta?.changes||0)!==1)return;
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),'admin-001','auto_create','contribution_period',id,JSON.stringify({week_start:date,amount,due_at:due})).run();
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระภายในวันพุธ '+due).run();
-   notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบประจำสัปดาห์',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบประจำสัปดาห์แล้ว\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบประจำสัปดาห์',body:'ระบบเปิดรอบเงินสมทบประจำสัปดาห์แล้ว กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน',url:'/?push_view=contributions',tag:'ssfinance-contribution-round'});
+   notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบประจำสัปดาห์',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบประจำสัปดาห์แล้ว\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบประจำสัปดาห์',body:'ระบบเปิดรอบเงินสมทบประจำสัปดาห์แล้ว กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน',url:'/?view=contributions',tag:'ssfinance-contribution-round'});
  }catch(error){console.error('SSFinance scheduled task failed',{cron:controller?.cron,message:error?.message})}
 },async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}
 if(request.method==='GET'&&url.pathname==='/manifest.webmanifest'){
- const manifest={id:'/',name:'ระบบสาขาสังคม | SSFinance',short_name:'SSFinance',description:'ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา',start_url:'/?source=pwa',scope:'/',display:'standalone',background_color:'#fcf8f8',theme_color:'#760d35',orientation:'any',icons:[{src:'/pwa-icon.svg',sizes:'any',type:'image/svg+xml',purpose:'any maskable'}]};
+ const manifest={id:'/',name:'ระบบสาขาสังคม | SSFinance',short_name:'SSFinance',description:'ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา',start_url:'/?source=pwa',scope:'/',display:'standalone',background_color:'#fcf8f8',theme_color:'#760d35',orientation:'any',icons:[{src:'/pwa-icon.svg',sizes:'192x192 512x512',type:'image/svg+xml',purpose:'any maskable'}]};
  return new Response(JSON.stringify(manifest),{headers:{'content-type':'application/manifest+json; charset=utf-8','cache-control':'public, max-age=3600'}});
 }
 if(request.method==='GET'&&url.pathname==='/sw.js')return new Response(PWA_SERVICE_WORKER,{headers:{'content-type':'application/javascript; charset=utf-8','service-worker-allowed':'/','cache-control':'no-cache'}});
@@ -2740,6 +2740,7 @@ if(url.pathname==='/api/members'&&request.method==='GET'){
   env.DB.prepare('DELETE FROM reimbursement_requests WHERE requester_id=?').bind(id),
   env.DB.prepare('DELETE FROM transactions WHERE created_by=?').bind(id),
   env.DB.prepare('DELETE FROM documents WHERE uploaded_by=?').bind(id),
+  env.DB.prepare('DELETE FROM web_push_subscriptions WHERE user_id=?').bind(id),
   env.DB.prepare('DELETE FROM notifications WHERE user_id=?').bind(id),
   env.DB.prepare('DELETE FROM user_notification_preferences WHERE user_id=?').bind(id),
   env.DB.prepare('DELETE FROM user_year_updates WHERE user_id=?').bind(id),
@@ -2841,7 +2842,7 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
  const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first(),late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
  await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,dueAt,amount,late,u.id).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
- notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+String(v.title).trim()+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?push_view=contributions',tag:'ssfinance-contribution-'+String(v.title).trim()});
+ notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+String(v.title).trim()+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?view=contributions',tag:'ssfinance-contribution-'+String(v.title).trim()});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/contributions/member-debt'&&request.method==='DELETE'){
@@ -3100,7 +3101,7 @@ if(url.pathname==='/api/projects'&&request.method==='POST'){
  const v=await request.json(),budget=Math.round(Number(v.budget_amount)*100);if(!v.name||!Number.isSafeInteger(budget)||budget<0)return json({message:'กรุณาตรวจสอบข้อมูลงบประมาณ'},400);
  const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO projects(id,name,description,budget_amount,owner_id,start_date,end_date) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.name).trim(),String(v.description||''),budget,u.id,v.start_date||null,v.end_date||null).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','project',id).run();
- notifyAllChannels(env,ctx,{mode:'text',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'},{title:'มีโครงการและกิจกรรมใหม่: '+String(v.name).trim(),body:String(v.description||'').trim()||'มีโครงการหรือกิจกรรมใหม่ในระบบ SSFinance กรุณาเข้าสู่ระบบเพื่อดูรายละเอียด',url:'/?push_view=projects',tag:'ssfinance-project-'+crypto.randomUUID()});
+ notifyAllChannels(env,ctx,{mode:'text',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'},{title:'มีโครงการและกิจกรรมใหม่: '+String(v.name).trim(),body:String(v.description||'').trim()||'มีโครงการหรือกิจกรรมใหม่ในระบบ SSFinance กรุณาเข้าสู่ระบบเพื่อดูรายละเอียด',url:'/?view=projects',tag:'ssfinance-project-'+crypto.randomUUID()});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/documents'&&request.method==='GET'){
