@@ -68,7 +68,7 @@ let html = `<!doctype html>
  #pageContent .status-grid{grid-template-columns:minmax(0,1fr)}
  #pageContent>div:first-child h2{font-size:22px}
 }
-</style></head><body><div id="app"><section class="login"><div class="brand"><div class="brandmark" data-logo-scope="login"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo?v=${Date.now()}" alt="โลโก้สาขา" onload="this.style.display=\'block\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'none\'" onerror="this.style.display=\'none\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'block\'"></div><h1>ระบบสาขาสังคม</h1><p>ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา</p></div><form method="post" action="/api/login" class="login-card" id="login" data-inline-login="1" onsubmit="window.__ssLoginSubmit(event); return false;"><h2><i class="fa-solid fa-user-lock"></i> เข้าสู่ระบบ</h2><p class="sub">กรุณากรอกชื่อผู้ใช้และรหัสผ่านเพื่อเข้าสู่ระบบ</p><p id="loginError" role="alert" aria-live="polite" style="display:none;color:#b42318;text-align:center;margin:0 0 12px;font-weight:600"></p><label class="field"><i class="fa-regular fa-user"></i><input name="username" placeholder="ชื่อผู้ใช้" autocomplete="username" required></label><label class="field password-field"><i class="fa-solid fa-lock"></i><input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required><button class="password-toggle" type="button" aria-label="แสดงรหัสผ่าน" title="แสดง/ซ่อนรหัสผ่าน"><i class="fa-solid fa-eye" aria-hidden="true"></i></button></label><label class="remember"><input type="checkbox" id="remember" name="remember" value="1"> จดจำการเข้าสู่ระบบ</label><button class="primary" type="submit"><i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ</button></form></section></div>
+</style></head><body><div id="app"><section class="login"><div class="brand"><div class="brandmark" data-logo-scope="login"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo?v=${Date.now()}" alt="โลโก้สาขา" onload="this.style.display=\'block\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'none\'" onerror="this.style.display=\'none\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'block\'"></div><h1>ระบบสาขาสังคม</h1><p>ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา</p></div><form method="post" action="/api/login" class="login-card" id="login" data-inline-login="1" onsubmit="window.__ssLoginSubmit(event); return false;"><h2><i class="fa-solid fa-user-lock"></i> เข้าสู่ระบบ</h2><p class="sub">กรุณากรอกชื่อผู้ใช้และรหัสผ่านเพื่อเข้าสู่ระบบ</p><p id="loginError" role="alert" aria-live="polite" style="display:none;color:#b42318;text-align:center;margin:0 0 12px;font-weight:600"></p><label class="field"><i class="fa-regular fa-user"></i><input name="username" placeholder="ชื่อผู้ใช้" autocomplete="username" required></label><label class="field password-field"><i class="fa-solid fa-lock"></i><input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required><button class="password-toggle" type="button" aria-label="แสดงรหัสผ่าน" title="แสดง/ซ่อนรหัสผ่าน"><i class="fa-solid fa-eye" aria-hidden="true"></i></button></label><label class="remember"><input type="checkbox" id="remember" name="remember" value="1"> จดจำการเข้าสู่ระบบ</label><button class="primary" type="submit"><i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ</button><div style="display:flex;align-items:center;gap:12px;margin:20px 0 14px;color:var(--muted);font-size:13px"><span style="height:1px;background:var(--line);flex:1"></span><span>หรือ</span><span style="height:1px;background:var(--line);flex:1"></span></div><div id="googleLoginButton" style="display:flex;justify-content:center;min-height:44px;width:100%"></div><small id="googleLoginHint" class="muted" style="display:block;text-align:center;margin-top:8px;line-height:1.5"></small></form></section></div>
 <script>
 const app=document.getElementById('app');const loginMarkup=document.querySelector('.login').outerHTML;let chart,headerClockTimer;
 function updateHeaderClock(){
@@ -1421,6 +1421,61 @@ window.__ssLoginSubmit = async function(event){
  }
  return false;
 };
+window.__ssGoogleLoginSubmit = async function(credential){
+ const button=document.getElementById('googleLoginButton'),error=document.getElementById('loginError'),hint=document.getElementById('googleLoginHint');
+ if(error){error.style.display='none';error.textContent='';}
+ if(hint)hint.textContent='กำลังตรวจสอบบัญชี Google...';
+ if(button)button.style.opacity='.65';
+ try{
+  const remember=!!document.querySelector('#login input[name="remember"]')?.checked;
+  const response=await fetch('/api/login/google',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({credential,remember})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.message||'ไม่สามารถเข้าสู่ระบบด้วย Google ได้');
+  if(result.requires_2fa){
+   const otpResult=await Swal.fire({icon:'info',title:'ยืนยันตัวตนสองขั้นตอน',text:'กรอกรหัส 6 หลักจากแอป Duo Mobile หรือ Google Authenticator',input:'text',inputPlaceholder:'รหัสยืนยัน 6 หลัก',inputAttributes:{inputmode:'numeric',maxlength:6,autocomplete:'one-time-code',autocapitalize:'off'},showCancelButton:true,confirmButtonText:'ยืนยันตัวตน',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35',inputValidator:value=>/^[0-9]{6}$/.test(String(value||''))?undefined:'กรุณากรอกรหัสให้ครบ 6 หลัก'});
+   if(!otpResult.isConfirmed)return false;
+   const verifyResponse=await fetch('/api/login/2fa',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({challenge_token:result.challenge_token,code:otpResult.value})});
+   const verifyResult=await verifyResponse.json().catch(()=>({}));
+   if(!verifyResponse.ok)throw new Error(verifyResult.message||'ไม่สามารถยืนยันตัวตนสองขั้นตอนได้');
+  }
+  const meResponse=await fetch('/api/me',{method:'GET',credentials:'include',cache:'no-store',headers:{'Accept':'application/json'}});
+  if(!meResponse.ok)throw new Error('Google ยืนยันตัวตนแล้ว แต่เบราว์เซอร์ไม่ได้รับ Session กรุณาอนุญาตคุกกี้ของเว็บไซต์');
+  const me=await meResponse.json().catch(()=>({}));
+  if(!me.user)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้หลังเข้าสู่ระบบ');
+  if(typeof window.dashboard==='function'){await window.dashboard();return true;}
+  window.location.replace('/?login=success');return true;
+ }catch(err){
+  const message=String(err&&err.message||'ไม่สามารถเข้าสู่ระบบด้วย Google ได้ กรุณาลองอีกครั้ง');
+  if(error){error.textContent=message;error.style.display='block';}
+  else window.alert(message);
+  if(hint)hint.textContent='';
+  return false;
+ }finally{if(button)button.style.opacity='1';}
+};
+(function initializeLoginGoogle(){
+ const button=document.getElementById('googleLoginButton'),hint=document.getElementById('googleLoginHint');
+ if(!button)return;
+ let attempts=0,initialized=false;
+ const showButton=()=>{
+  if(initialized)return;
+  if(window.google?.accounts?.id){
+   initialized=true;
+   window.google.accounts.id.initialize({client_id:window.__ssGoogleClientId,ux_mode:'popup',use_fedcm_for_button:true,button_auto_select:false,callback:response=>{if(response?.credential)window.__ssGoogleLoginSubmit(response.credential);else if(hint)hint.textContent='ไม่ได้รับข้อมูลยืนยันจาก Google กรุณาลองอีกครั้ง'}});
+   window.google.accounts.id.renderButton(button,{theme:'outline',size:'large',shape:'pill',text:'signin_with',width:280,logo_alignment:'left'});
+   return;
+  }
+  if(attempts++>40){if(hint)hint.textContent='ไม่สามารถโหลดบริการ Google Sign-In ได้ กรุณารีเฟรชหน้าเว็บหรือลองอีกครั้ง';return;}
+  setTimeout(showButton,150);
+ };
+ fetch('/api/login/google/config',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('ไม่สามารถโหลดการตั้งค่า Google Sign-In ได้'))).then(config=>{
+  if(!config.client_id){if(hint)hint.textContent='ขณะนี้ยังไม่ได้ตั้งค่า Google Sign-In';return;}
+  window.__ssGoogleClientId=config.client_id;
+  if(window.google?.accounts?.id){showButton();return;}
+  const existing=document.querySelector('script[data-google-identity]');
+  if(existing){showButton();return;}
+  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.defer=true;script.dataset.googleIdentity='1';script.onload=showButton;script.onerror=()=>{if(hint)hint.textContent='ไม่สามารถโหลดบริการ Google Sign-In ได้'};document.head.appendChild(script);
+ }).catch(error=>{if(hint)hint.textContent=error.message||'ไม่สามารถเตรียม Google Sign-In ได้'});
+})();
 </script></body></html>`;
 const legacyHtml = html;
 
@@ -1731,7 +1786,7 @@ function emailProviderError(error){
 }
 async function sendEmailToUserIds(env,userIds,title,body){if(!gmailIsConfigured(env))return {sent:0,failed:0,skipped:(userIds||[]).length,available:false};const ids=[...new Set((userIds||[]).map(String).filter(Boolean))];if(!ids.length)return {sent:0,failed:0,skipped:0,available:true};let sent=0,failed=0,skipped=0;for(let start=0;start<ids.length;start+=40){const batch=ids.slice(start,start+40);const rows=await env.DB.prepare("SELECT s.user_id,s.email_address FROM user_security_settings s JOIN users u ON u.id=s.user_id WHERE u.active=1 AND s.email_verified_at IS NOT NULL AND s.email_address IS NOT NULL AND s.email_notifications_enabled=1 AND s.user_id IN ("+batch.map(()=>'?').join(',')+")").bind(...batch).all();const recipients=rows.results||[];skipped+=batch.length-recipients.length;for(const recipient of recipients){try{await sendGmailHtmlEmail(env,recipient.email_address,title,body,notificationEmailHtml(title,body,{kind:notificationEmailKind(title,body)}));sent++}catch(error){failed++;console.error('SSFinance email delivery failed',{user_id:recipient.user_id,code:error?.code||'EMAIL_SEND_FAILED',message:String(error?.message||error).slice(0,180)})}}}return {sent,failed,skipped,available:true}}
 async function sendEmailToAllActiveUsers(env,title,body){const rows=await env.DB.prepare('SELECT id FROM users WHERE active=1').all();return sendEmailToUserIds(env,(rows.results||[]).map(x=>x.id),title,body)}
-async function createLoginSessionResponse(env,user,remember){const token=crypto.randomUUID()+crypto.randomUUID(),maxAge=remember?604800:86400,expires=Math.floor(Date.now()/1000)+maxAge;await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,'login','session',null).run();const headers=new Headers({'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});headers.append('Set-Cookie',COOKIE+'='+token+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Lax');return new Response(JSON.stringify({ok:true,redirect:'/?login=success'}),{status:200,headers})}
+async function createLoginSessionResponse(env,user,remember){const token=crypto.randomUUID()+crypto.randomUUID(),maxAge=remember?604800:86400,expires=Math.floor(Date.now()/1000)+maxAge;await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,'login','session',null,'{}').run();const headers=new Headers({'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});headers.append('Set-Cookie',COOKIE+'='+token+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Lax');return new Response(JSON.stringify({ok:true,redirect:'/?login=success'}),{status:200,headers})}
 async function userFor(request,env){const c=request.headers.get('Cookie')||'';const token=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!token)return null;const h=await digest(token);const row=await env.DB.prepare('SELECT u.id,u.username,u.display_name,u.student_id,u.role,s.expires_at,EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AS is_developer FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.active=1').bind(h).first();if(!row||row.expires_at<Math.floor(Date.now()/1000)){if(row)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(h).run();return null}row.is_developer=Number(row.is_developer)===1;return row}
 
 const YEAR_DATA_TABLES=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
@@ -2568,6 +2623,7 @@ if(url.pathname==='/api/branding/logo'&&request.method==='GET'){
  if(!object)return new Response(null,{status:404,headers:{'cache-control':'no-store'}});
  return new Response(object.body,{headers:{'content-type':object.httpMetadata?.contentType||'image/png','content-length':String(object.size||0),'cache-control':'no-store, max-age=0, must-revalidate','x-content-type-options':'nosniff'}});
 }
+if(url.pathname==='/api/login/google/config'&&request.method==='GET')return json({client_id:String(env.GOOGLE_CHAT_OAUTH_CLIENT_ID||'')});
 if(url.pathname==='/api/login'&&request.method==='POST'){
  const contentType=request.headers.get('content-type')||'',isJson=contentType.includes('application/json');
  const v=isJson?await request.json():Object.fromEntries(await request.formData());
@@ -2583,6 +2639,33 @@ if(url.pathname==='/api/login'&&request.method==='POST'){
  const remember=(v.remember==='1'||v.remember===true);
  const factor=await env.DB.prepare('SELECT totp_enabled,totp_secret_enc FROM user_security_settings WHERE user_id=?').bind(user.id).first();
  if(Number(factor?.totp_enabled)===1&&factor?.totp_secret_enc){const challengeToken=crypto.randomUUID()+crypto.randomUUID(),expires=Math.floor(Date.now()/1000)+300;await env.DB.prepare('DELETE FROM login_2fa_challenges WHERE user_id=?').bind(user.id).run();await env.DB.prepare('INSERT INTO login_2fa_challenges(token_hash,user_id,remember,expires_at) VALUES(?,?,?,?)').bind(await digest(challengeToken),user.id,remember?1:0,expires).run();return json({ok:true,requires_2fa:true,challenge_token:challengeToken,expires_in:300})}
+ return await createLoginSessionResponse(env,user,remember);
+}
+if(url.pathname==='/api/login/google'&&request.method==='POST'){
+ const value=await request.json().catch(()=>({})),credential=String(value.credential||''),clientId=String(env.GOOGLE_CHAT_OAUTH_CLIENT_ID||'');
+ if(!clientId)return json({message:'ยังไม่ได้ตั้งค่า Google Sign-In Client ID ในระบบ'},503);
+ if(!credential||credential.length>12000)return json({message:'ไม่พบข้อมูลยืนยันตัวตนจาก Google'},400);
+ let claims={};
+ try{
+  const response=await fetch('https://oauth2.googleapis.com/tokeninfo?id_token='+encodeURIComponent(credential));
+  claims=await response.json().catch(()=>({}));
+  if(!response.ok||claims.aud!==clientId||!['accounts.google.com','https://accounts.google.com'].includes(String(claims.iss||''))||Number(claims.exp||0)<=Math.floor(Date.now()/1000)||String(claims.email_verified)!=='true'||!claims.sub||!claims.email)return json({message:'ไม่สามารถยืนยันบัญชี Google ได้ กรุณาเลือกบัญชีอีกครั้ง'},401);
+ }catch(error){
+  console.error('SSFinance Google login token verification failed',{name:error?.name||'Error'});
+  return json({message:'ไม่สามารถติดต่อบริการยืนยันตัวตนของ Google ได้ กรุณาลองใหม่อีกครั้ง'},503);
+ }
+ const email=String(claims.email).trim().toLowerCase(),sub=String(claims.sub);
+ const matches=await env.DB.prepare("SELECT u.* FROM user_security_settings s JOIN users u ON u.id=s.user_id WHERE s.email_google_sub=? AND lower(s.email_address)=? AND s.email_verified_at IS NOT NULL AND s.email_link_method='google' AND u.active=1 LIMIT 2").bind(sub,email).all();
+ const users=matches.results||[];
+ if(users.length!==1)return json({message:users.length>1?'บัญชี Google นี้เชื่อมโยงกับหลายบัญชี กรุณาติดต่อผู้ดูแลระบบ':'บัญชี Google นี้ยังไม่ได้ผูกกับบัญชี SSFinance กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่านก่อน แล้วไปที่ ความปลอดภัย > Email เพื่อผูกบัญชี Google'},403);
+ const user=users[0],remember=!!value.remember;
+ const factor=await env.DB.prepare('SELECT totp_enabled,totp_secret_enc FROM user_security_settings WHERE user_id=?').bind(user.id).first();
+ if(Number(factor?.totp_enabled)===1&&factor?.totp_secret_enc){
+  const challengeToken=crypto.randomUUID()+crypto.randomUUID(),expires=Math.floor(Date.now()/1000)+300;
+  await env.DB.prepare('DELETE FROM login_2fa_challenges WHERE user_id=?').bind(user.id).run();
+  await env.DB.prepare('INSERT INTO login_2fa_challenges(token_hash,user_id,remember,expires_at) VALUES(?,?,?,?)').bind(await digest(challengeToken),user.id,remember?1:0,expires).run();
+  return json({ok:true,requires_2fa:true,challenge_token:challengeToken,expires_in:300});
+ }
  return await createLoginSessionResponse(env,user,remember);
 }
 if(url.pathname==='/api/login/2fa'&&request.method==='POST'){
