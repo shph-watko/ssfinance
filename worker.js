@@ -3178,7 +3178,15 @@ if(url.pathname==='/api/google-chat/send'&&request.method==='POST'){
    }else throw error;
   }
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','google_chat_message',result.name||null,JSON.stringify({mode,description,delivery_channel:deliveryChannel,attachment_count:files.length,attachment_names:files.map(file=>String(file.name||'').slice(0,160)),google_message_name:result.name||null,status:'sent'})).run();
-  return json({ok:true,mode,channel:deliveryChannel,message_name:result.name||null,attachment_count:files.length,message:deliveryChannel==='incoming-webhook'?'ส่งข้อความผ่าน Incoming Webhook แล้ว':'ส่งข้อความผ่าน Google Chat App แล้ว'});
+  const pushTitle=mode==='card'?(cardData.title||'ประกาศจาก SSFinance'):'ประกาศจาก SSFinance';
+  const pushBody=(mode==='card'?googleChatHtmlToText(cardData.body_html||cardData.subtitle||''):String(payload.text||'')).slice(0,900);
+  let pushUrl='/';
+  if(mode==='card'&&cardData.button_target==='menu'&&cardData.button_menu)pushUrl='/?view='+encodeURIComponent(cardData.button_menu);
+  else if(mode==='card'&&cardData.button_url){try{const target=new URL(cardData.button_url);if(target.protocol==='https:'&&!target.username&&!target.password)pushUrl=target.href}catch(_){}}
+  const pushImage=mode==='card'&&cardData.image_url&&/^https:\/\//i.test(cardData.image_url)?cardData.image_url:null;
+  const pushTask=sendWebPushToAll(env,{title:pushTitle,body:pushBody||String(cardData.subtitle||description||'มีประกาศใหม่จาก SSFinance').slice(0,900),url:pushUrl,tag:'ssfinance-manual-chat-'+crypto.randomUUID(),...(pushImage?{image:pushImage}:{})}).catch(error=>{console.error('Manual Google Chat Web Push mirror failed',{message:error?.message});return {sent:0,failed:1}});
+  if(ctx?.waitUntil)ctx.waitUntil(pushTask);else await pushTask;
+  return json({ok:true,mode,channel:deliveryChannel,message_name:result.name||null,attachment_count:files.length,message:deliveryChannel==='incoming-webhook'?'ส่งข้อความผ่าน Incoming Webhook แล้ว':'ส่งข้อความผ่าน Google Chat App แล้ว',web_push_queued:true});
  }catch(error){
   try{await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,details) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send_failed','google_chat_message',JSON.stringify({mode,description,error:String(error?.message||error).slice(0,800),attachment_count:files.length})).run()}catch(_){}
   return json({message:error.message||'ส่งข้อความไปยัง Google Chat ไม่สำเร็จ'},502);
