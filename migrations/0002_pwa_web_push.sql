@@ -1,6 +1,4 @@
 -- Progressive Web App and Web Push support. Additive only; existing finance data is untouched.
-ALTER TABLE system_maintenance ADD COLUMN start_notified_at TEXT;
-ALTER TABLE system_maintenance ADD COLUMN end_notified_at TEXT;
 
 CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   id TEXT PRIMARY KEY,
