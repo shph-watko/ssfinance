@@ -1863,6 +1863,308 @@ async function sendEmailToAllActiveUsers(env,title,body){const rows=await env.DB
 async function createLoginSessionResponse(env,user,remember){const token=crypto.randomUUID()+crypto.randomUUID(),maxAge=remember?604800:86400,expires=Math.floor(Date.now()/1000)+maxAge;await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,'login','session',null,'{}').run();const headers=new Headers({'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});headers.append('Set-Cookie',COOKIE+'='+token+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Lax');return new Response(JSON.stringify({ok:true,redirect:'/?login=success'}),{status:200,headers})}
 async function userFor(request,env){const c=request.headers.get('Cookie')||'';const token=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!token)return null;const h=await digest(token);const row=await env.DB.prepare('SELECT u.id,u.username,u.display_name,u.student_id,u.role,s.expires_at,EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AS is_developer FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.active=1').bind(h).first();if(!row||row.expires_at<Math.floor(Date.now()/1000)){if(row)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(h).run();return null}row.is_developer=Number(row.is_developer)===1;return row}
 
+
+function discordHexBytes(value){
+ const clean=String(value||'').trim();
+ if(!/^(?:[0-9a-f]{2})+$/i.test(clean))throw new Error('Discord Public Key ไม่ถูกต้อง');
+ const out=new Uint8Array(clean.length/2);
+ for(let i=0;i<out.length;i++)out[i]=parseInt(clean.slice(i*2,i*2+2),16);
+ return out;
+}
+function discordBase64Url(bytes){
+ let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
+ return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+async function verifyDiscordInteraction(rawBody,request,env){
+ try{
+  const signature=request.headers.get('X-Signature-Ed25519')||'',timestamp=request.headers.get('X-Signature-Timestamp')||'';
+  if(!env.DISCORD_PUBLIC_KEY||!signature||!timestamp||!/^\d{10,}$/.test(timestamp))return false;
+  const now=Math.floor(Date.now()/1000),sent=Number(timestamp);
+  if(!Number.isFinite(sent)||Math.abs(now-sent)>300)return false;
+  const key=await crypto.subtle.importKey('raw',discordHexBytes(env.DISCORD_PUBLIC_KEY),{name:'Ed25519'},false,['verify']);
+  return await crypto.subtle.verify({name:'Ed25519'},key,discordHexBytes(signature),new TextEncoder().encode(timestamp+rawBody));
+ }catch(error){console.error('Discord interaction signature verification failed',{message:error?.message});return false}
+}
+async function discordBotRequest(env,path,options={}){
+ if(!env.DISCORD_BOT_TOKEN)throw new Error('ยังไม่ได้ตั้งค่า Discord Bot Token');
+ const headers=new Headers(options.headers||{});headers.set('Authorization','Bot '+env.DISCORD_BOT_TOKEN);
+ let body=options.body;
+ if(body!==undefined&&body!==null&&!(body instanceof FormData)&&!(body instanceof Blob)&&typeof body!=='string'){
+  headers.set('Content-Type','application/json');body=JSON.stringify(body);
+ }
+ const response=await fetch('https://discord.com/api/v10'+path,{method:options.method||'GET',headers,body});
+ if(response.status===204)return {};
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error('Discord API '+response.status+': '+String(data.message||data.error||'คำขอไม่สำเร็จ').slice(0,300));
+ return data;
+}
+function discordHtmlToMarkdown(html){
+ let value=String(html||'').slice(0,16000);
+ value=value.replace(/<(script|style|iframe|object|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'').replace(/<!--([\s\S]*?)-->/g,'');
+ value=value.replace(/<a\b[^>]*href\s*=\s*(['"])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi,function(_,q,href,label){
+  const target=String(href||'').trim(),text=String(label||'').replace(/<[^>]*>/g,'').trim();
+  return /^https?:\/\//i.test(target)?'['+text+']('+target+')':text;
+ });
+ value=value.replace(/<(h[1-6])\b[^>]*>/gi,'\n**').replace(/<\/h[1-6]\s*>/gi,'**\n');
+ value=value.replace(/<(strong|b)\b[^>]*>/gi,'**').replace(/<\/(strong|b)\s*>/gi,'**');
+ value=value.replace(/<(em|i)\b[^>]*>/gi,'*').replace(/<\/(em|i)\s*>/gi,'*');
+ value=value.replace(/<u\b[^>]*>/gi,'__').replace(/<\/u\s*>/gi,'__');
+ value=value.replace(/<(s|del|strike)\b[^>]*>/gi,'~~').replace(/<\/(s|del|strike)\s*>/gi,'~~');
+ value=value.replace(/<li\b[^>]*>/gi,'\n• ').replace(/<\/li\s*>/gi,'');
+ value=value.replace(/<br\s*\/?\s*>/gi,'\n').replace(/<\/(p|div|section|article|blockquote|ul|ol|table|tr)\s*>/gi,'\n');
+ value=value.replace(/<t[dh]\b[^>]*>/gi,' | ').replace(/<[^>]*>/g,'');
+ value=value.replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'");
+ value=value.replace(/&#(\d+);/g,function(_,n){const cp=Number(n);return cp>=0&&cp<=0x10ffff?String.fromCodePoint(cp):''});
+ value=value.replace(/&#x([0-9a-f]+);/gi,function(_,n){const cp=parseInt(n,16);return cp>=0&&cp<=0x10ffff?String.fromCodePoint(cp):''});
+ return value.replace(/[\t ]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,4000);
+}
+function discordCanManage(user){return !!user&&(user.role==='super_admin'||user.is_developer===true)}
+function discordInternalMenus(){
+ return {
+  dashboard:'หน้าหลัก',finance:'การเงิน',contributions:'เงินสมทบสาขา',reimbursements:'เบิกจ่าย / ขออนุมัติ',
+  projects:'โครงการและกิจกรรม',documents:'เอกสารและไฟล์',reports:'รายงาน',members:'สมาชิกและสิทธิ์',
+  settings:'ตั้งค่าระบบ',audit:'ประวัติการดำเนินการ',announcements:'จัดการแจ้งเตือน',
+  'pwa-install':'ติดตั้งแอป SSFinance','web-push-manager':'จัดการ Web Push',
+  'discord-account':'เชื่อมต่อบัญชี Discord','discord-notifications':'ส่งการแจ้งเตือน Discord',
+  'security-2fa':'2FA','security-email':'Email','security-passkeys':'Passkey'
+ };
+}
+async function discordGetGuildChannels(env){
+ const guildId=String(env.DISCORD_GUILD_ID||'').trim();
+ if(!guildId)throw new Error('ยังไม่ได้ตั้งค่า Discord Guild ID');
+ const channels=await discordBotRequest(env,'/guilds/'+encodeURIComponent(guildId)+'/channels');
+ return (Array.isArray(channels)?channels:[]).filter(c=>[0,5].includes(Number(c.type))).map(c=>({id:String(c.id),name:String(c.name||'ห้องไม่มีชื่อ'),type:Number(c.type)})).sort((a,b)=>a.name.localeCompare(b.name,'th'));
+}
+async function discordSendAutomaticNotification(env,message){
+ if(!env.DISCORD_BOT_TOKEN)return {skipped:true};
+ const title=String(message?.title||'แจ้งเตือนจาก SSFinance').slice(0,256);
+ const body=String(message?.text||message?.subtitle||title).replace(/^\*SSFinance\s*\|[^\n]*\*\s*/i,'').slice(0,3800);
+ const search=title+' '+body;let key='DISCORD_SYSTEM_CHANNEL_ID';
+ if(message?.discordCategory==='finance'||/เงินสมทบ|เบิกจ่าย|การเงิน|ธุรกรรม|บัญชีธนาคาร|ชำระเงิน/i.test(search))key='DISCORD_FINANCE_CHANNEL_ID';
+ else if(message?.discordCategory==='members'||/สมาชิก|ผู้ใช้|บัญชีผู้ใช้|สมาชิกใหม่|เปลี่ยนสิทธิ์/i.test(search))key='DISCORD_MEMBERS_CHANNEL_ID';
+ const channelId=String(env[key]||'').trim();if(!channelId)return {skipped:true};
+ const payload={embeds:[{title,description:discordHtmlToMarkdown(body),color:0x760d35,footer:{text:'SSFinance'},timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}};
+ return await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload});
+}
+async function discordPostMessageWithFiles(env,channelId,payload,files=[]){
+ if(!files.length)return await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload});
+ const form=new FormData(),attachments=files.map((file,index)=>({id:index,filename:file.filename,description:'ภาพประกอบรายงาน SSFinance'}));
+ form.append('payload_json',JSON.stringify({...payload,attachments}));
+ files.forEach((file,index)=>form.append('files['+index+']',new Blob([file.bytes],{type:file.contentType}),file.filename));
+ return await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:form});
+}
+function discordExtractModalFields(components,output={}){
+ for(const item of Array.isArray(components)?components:[]){
+  const child=item?.component||item;
+  if(child?.custom_id){
+   if(child.value!==undefined)output[child.custom_id]=child.value;
+   else if(Array.isArray(child.values))output[child.custom_id]=child.values;
+  }
+  if(Array.isArray(item?.components))discordExtractModalFields(item.components,output);
+  if(Array.isArray(child?.components))discordExtractModalFields(child.components,output);
+ }
+ return output;
+}
+async function discordReadInteractionFiles(interaction,customId){
+ const fields=discordExtractModalFields(interaction.data?.components||[]),ids=Array.isArray(fields[customId])?fields[customId]:[];
+ const resolved=interaction.data?.resolved?.attachments||{},files=[];
+ for(const id of ids.slice(0,10)){
+  const meta=resolved[id];if(!meta)continue;
+  const contentType=String(meta.content_type||'').toLowerCase();
+  if(!contentType.startsWith('image/'))throw new Error('แนบได้เฉพาะไฟล์รูปภาพ');
+  if(Number(meta.size||0)>8*1024*1024)throw new Error('รูปภาพมีขนาดใหญ่เกิน 8 MB');
+  const source=String(meta.url||meta.proxy_url||'');let parsed;
+  try{parsed=new URL(source)}catch(_){throw new Error('URL รูปภาพไม่ถูกต้อง')}
+  if(!['cdn.discordapp.com','media.discordapp.net'].includes(parsed.hostname))throw new Error('แหล่งที่มาของรูปภาพไม่ถูกต้อง');
+  const response=await fetch(source);if(!response.ok)throw new Error('ไม่สามารถอ่านรูปภาพที่แนบมาได้');
+  const bytes=await response.arrayBuffer();if(bytes.byteLength>8*1024*1024)throw new Error('รูปภาพมีขนาดใหญ่เกิน 8 MB');
+  const filename=String(meta.filename||'image').replace(/[^\wก-๙.() -]/g,'_').slice(0,100)||'image';
+  files.push({filename,contentType,bytes});
+ }
+ return files;
+}
+async function discordUpdateInteractionOriginal(interaction,content){
+ try{
+  const appId=String(interaction.application_id||''),token=String(interaction.token||'');if(!appId||!token)return;
+  await fetch('https://discord.com/api/v10/webhooks/'+encodeURIComponent(appId)+'/'+encodeURIComponent(token)+'/messages/@original',{
+   method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:String(content||'').slice(0,1900),allowed_mentions:{parse:[]}})
+  });
+ }catch(error){console.error('Discord interaction acknowledgement update failed',{message:error?.message})}
+}
+async function discordInsertReport(env,discordUser,details){
+ const discordId=String(discordUser.id||''),linked=await env.DB.prepare('SELECT a.user_id FROM user_discord_accounts a JOIN users u ON u.id=a.user_id WHERE a.discord_user_id=? AND u.active=1').bind(discordId).first();
+ for(let attempt=0;attempt<25;attempt++){
+  const random=crypto.getRandomValues(new Uint32Array(1))[0],code='SS'+String(10000+(random%90000)),id=crypto.randomUUID();
+  try{
+   await env.DB.prepare("INSERT INTO discord_reports(id,report_code,reporter_discord_id,reporter_discord_username,linked_user_id,details,status,public_channel_id,issues_channel_id) VALUES(?,?,?,?,?,?,'open',?,?)")
+    .bind(id,code,discordId,String(discordUser.global_name||discordUser.username||'Discord User').slice(0,100),linked?.user_id||null,details,String(env.DISCORD_REPORT_CHANNEL_ID||''),String(env.DISCORD_ISSUES_CHANNEL_ID||'')).run();
+   return {id,code,linkedUserId:linked?.user_id||null};
+  }catch(error){if(/unique|constraint/i.test(String(error?.message||error)))continue;throw error}
+ }
+ throw new Error('ไม่สามารถสร้างรหัสรายงานที่ไม่ซ้ำได้ กรุณาลองใหม่');
+}
+async function discordCreateReport(env,interaction){
+ const fields=discordExtractModalFields(interaction.data?.components||[]),details=String(fields.issue_description||'').trim();
+ if(details.length<5)throw new Error('กรุณาระบุรายละเอียดปัญหาอย่างน้อย 5 ตัวอักษร');
+ if(details.length>4000)throw new Error('รายละเอียดปัญหายาวเกินกำหนด');
+ const files=await discordReadInteractionFiles(interaction,'issue_images'),discordUser=interaction.member?.user||interaction.user||{};
+ if(!discordUser.id)throw new Error('ไม่พบข้อมูลผู้รายงาน');
+ const record=await discordInsertReport(env,discordUser,details),reporter=String(discordUser.global_name||discordUser.username||'สมาชิก Discord');
+ const issuePayload={
+  embeds:[{title:'รายงานปัญหาใหม่ • '+record.code,description:details,color:0x760d35,fields:[
+   {name:'ผู้รายงาน',value:reporter.slice(0,200),inline:true},
+   {name:'Discord User ID',value:String(discordUser.id),inline:true},
+   {name:'บัญชี SSFinance',value:record.linkedUserId?'เชื่อมต่อบัญชีแล้ว':'ยังไม่ได้เชื่อมต่อบัญชี',inline:true},
+   {name:'สถานะ',value:'รอตรวจสอบ',inline:true}
+  ],footer:{text:'SSFinance • ระบบรายงานปัญหา'},timestamp:new Date().toISOString()}],
+  components:[{type:1,components:[{type:2,style:1,label:'ตอบกลับรายงาน',custom_id:'ssfinance:reply:'+record.id}]}],allowed_mentions:{parse:[]}
+ };
+ try{
+  const issueMessage=await discordPostMessageWithFiles(env,String(env.DISCORD_ISSUES_CHANNEL_ID),issuePayload,files);
+  await env.DB.prepare('UPDATE discord_reports SET issue_message_id=?,initial_attachments_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(String(issueMessage.id||''),JSON.stringify(issueMessage.attachments||[]),record.id).run();
+  const publicMessage=await discordBotRequest(env,'/channels/'+encodeURIComponent(String(env.DISCORD_REPORT_CHANNEL_ID))+'/messages',{method:'POST',body:{
+   embeds:[{title:'รับรายงานปัญหาเรียบร้อยแล้ว',description:'รหัสรายงานของคุณคือ **'+record.code+'**',color:0x248046,footer:{text:'SSFinance • ระบบรายงานปัญหา'},timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}
+  }});
+  await env.DB.prepare('UPDATE discord_reports SET public_message_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(String(publicMessage.id||''),record.id).run();
+  return record;
+ }catch(error){await env.DB.prepare("UPDATE discord_reports SET status='delivery_failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(record.id).run();throw error}
+}
+async function discordSendReportReply(env,interaction,reportId){
+ const adminRole=String(env.DISCORD_ADMIN_ROLE_ID||''),roles=interaction.member?.roles||[];
+ if(!adminRole||!roles.includes(adminRole))throw new Error('เฉพาะ Role Admin เท่านั้นที่ตอบกลับรายงานได้');
+ if(String(interaction.channel_id||'')!==String(env.DISCORD_ISSUES_CHANNEL_ID||''))throw new Error('ไม่สามารถตอบกลับรายงานจากห้องนี้ได้');
+ const report=await env.DB.prepare('SELECT * FROM discord_reports WHERE id=?').bind(reportId).first();if(!report)throw new Error('ไม่พบรายงานที่ต้องการตอบกลับ');
+ const fields=discordExtractModalFields(interaction.data?.components||[]),details=String(fields.reply_details||'').trim();
+ if(details.length<2)throw new Error('กรุณากรอกรายละเอียดคำตอบ');
+ if(details.length>4000)throw new Error('รายละเอียดคำตอบยาวเกินกำหนด');
+ const files=await discordReadInteractionFiles(interaction,'reply_images'),actor=interaction.member?.user||interaction.user||{};
+ const linkedActor=await env.DB.prepare('SELECT user_id FROM user_discord_accounts WHERE discord_user_id=?').bind(String(actor.id||'')).first();
+ let dmChannel=null,dmMessage=null,delivery='failed',deliveryError='';
+ try{
+  dmChannel=await discordBotRequest(env,'/users/@me/channels',{method:'POST',body:{recipient_id:String(report.reporter_discord_id)}});
+  dmMessage=await discordPostMessageWithFiles(env,String(dmChannel.id),{
+   embeds:[{title:'เจ้าหน้าที่ตอบกลับรายงาน '+report.report_code,description:details,color:0x248046,footer:{text:'SSFinance • ระบบรายงานปัญหา'},timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}
+  },files);
+  delivery='sent';
+ }catch(error){deliveryError=String(error?.message||error).slice(0,500)}
+ await env.DB.prepare('INSERT INTO discord_report_replies(id,report_id,responder_user_id,responder_discord_id,responder_discord_username,details,attachments_json,delivery_status,delivery_error,dm_channel_id,dm_message_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+  .bind(crypto.randomUUID(),reportId,linkedActor?.user_id||null,String(actor.id||''),String(actor.global_name||actor.username||'Admin').slice(0,100),details,JSON.stringify(dmMessage?.attachments||[]),delivery,deliveryError,String(dmChannel?.id||''),String(dmMessage?.id||'')).run();
+ if(delivery==='sent')await env.DB.prepare("UPDATE discord_reports SET status='answered',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(reportId).run();
+ const logPayload={embeds:[{title:'การตอบกลับ '+report.report_code,description:details.slice(0,3500),color:delivery==='sent'?0x248046:0xc0392b,
+  fields:[{name:'ผู้ตอบกลับ',value:String(actor.global_name||actor.username||'Admin').slice(0,200),inline:true},{name:'ผลการส่ง DM',value:delivery==='sent'?'ส่งถึงสมาชิกแล้ว':'ส่งไม่สำเร็จ: '+deliveryError.slice(0,800)}],
+  footer:{text:'SSFinance • ประวัติการตอบกลับ'},timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}};
+ try{
+  const logPayloadWithReference={...logPayload};
+  if(report.issue_message_id)logPayloadWithReference.message_reference={message_id:String(report.issue_message_id),fail_if_not_exists:false};
+  await discordBotRequest(env,'/channels/'+encodeURIComponent(String(env.DISCORD_ISSUES_CHANNEL_ID))+'/messages',{method:'POST',body:logPayloadWithReference});
+ }catch(error){console.error('Discord report internal reply log failed',{report:report.report_code,message:error?.message})}
+ if(delivery!=='sent')throw new Error('บันทึกคำตอบแล้ว แต่ส่ง DM ให้ผู้รายงานไม่สำเร็จ: '+deliveryError);
+ return report.report_code;
+}
+async function discordInteractionResponse(request,env,ctx){
+ const raw=await request.text();if(!await verifyDiscordInteraction(raw,request,env))return new Response('Invalid request signature',{status:401});
+ let interaction;try{interaction=JSON.parse(raw)}catch(_){return new Response('Invalid JSON',{status:400})}
+ const respond=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+ if(interaction.type===1)return respond({type:1});
+ if(interaction.type===3){
+  const customId=String(interaction.data?.custom_id||'');
+  if(customId==='ssfinance:report:open'){
+   const validChannel=String(interaction.channel_id||'')===String(env.DISCORD_REPORT_CHANNEL_ID||''),validGuild=!env.DISCORD_GUILD_ID||String(interaction.guild_id||'')===String(env.DISCORD_GUILD_ID);
+   if(!validChannel||!validGuild)return respond({type:4,data:{content:'ปุ่มรายงานปัญหานี้ไม่สามารถใช้งานในห้องนี้ได้',flags:64}});
+   return respond({type:9,data:{custom_id:'ssfinance:report:submit',title:'รายงานปัญหา',components:[
+    {type:18,label:'ปัญหาที่พบเจอ',description:'อธิบายสิ่งที่พบเจอให้ชัดเจน',component:{type:4,custom_id:'issue_description',style:2,min_length:5,max_length:4000,required:true,placeholder:'ระบุรายละเอียดปัญหาที่พบเจอ'}},
+    {type:18,label:'แนบรูปภาพ',description:'แนบภาพหน้าจอได้สูงสุด 10 รูป (ไม่บังคับ)',component:{type:19,custom_id:'issue_images',min_values:0,max_values:10,required:false,file_types:['image']}}
+   ]}});
+  }
+  const replyMatch=customId.match(/^ssfinance:reply:([0-9a-f-]{36})$/i);
+  if(replyMatch){
+   const allowed=String(interaction.channel_id||'')===String(env.DISCORD_ISSUES_CHANNEL_ID||'')&&String(env.DISCORD_ADMIN_ROLE_ID||'')!==''&&(interaction.member?.roles||[]).includes(String(env.DISCORD_ADMIN_ROLE_ID));
+   if(!allowed)return respond({type:4,data:{content:'ไม่มีสิทธิ์ตอบกลับรายงานนี้',flags:64}});
+   const report=await env.DB.prepare('SELECT id FROM discord_reports WHERE id=?').bind(replyMatch[1]).first();
+   if(!report)return respond({type:4,data:{content:'ไม่พบรายงานที่ต้องการตอบกลับ',flags:64}});
+   return respond({type:9,data:{custom_id:'ssfinance:reply:submit:'+replyMatch[1],title:'ตอบกลับรายงาน',components:[
+    {type:18,label:'รายละเอียด',description:'ข้อความที่จะส่งกลับไปยังผู้รายงาน',component:{type:4,custom_id:'reply_details',style:2,min_length:2,max_length:4000,required:true,placeholder:'ระบุคำตอบหรือแนวทางแก้ไขปัญหา'}},
+    {type:18,label:'แนบรูปเพิ่มเติม',description:'แนบรูปภาพประกอบได้สูงสุด 10 รูป (ไม่บังคับ)',component:{type:19,custom_id:'reply_images',min_values:0,max_values:10,required:false,file_types:['image']}}
+   ]}});
+  }
+  return respond({type:4,data:{content:'ไม่พบคำสั่งที่ต้องการ',flags:64}});
+ }
+ if(interaction.type===5){
+  const modalId=String(interaction.data?.custom_id||''),deferred=respond({type:5,data:{flags:64}});
+  if(modalId==='ssfinance:report:submit'){
+   const task=(async()=>{try{const record=await discordCreateReport(env,interaction);await discordUpdateInteractionOriginal(interaction,'ส่งรายงานเรียบร้อยแล้ว รหัสรายงานของคุณคือ '+record.code+' เจ้าหน้าที่จะตอบกลับผ่าน Discord DM');}catch(error){console.error('Discord report submit failed',{message:error?.message});await discordUpdateInteractionOriginal(interaction,'ไม่สามารถส่งรายงานได้: '+String(error?.message||'เกิดข้อผิดพลาด').slice(0,1400));}})();
+   if(ctx?.waitUntil)ctx.waitUntil(task);else await task;return deferred;
+  }
+  const replyMatch=modalId.match(/^ssfinance:reply:submit:([0-9a-f-]{36})$/i);
+  if(replyMatch){
+   const task=(async()=>{try{const code=await discordSendReportReply(env,interaction,replyMatch[1]);await discordUpdateInteractionOriginal(interaction,'ส่งคำตอบของรายงาน '+code+' ไปยังผู้รายงานแล้ว');}catch(error){console.error('Discord report reply failed',{report_id:replyMatch[1],message:error?.message});await discordUpdateInteractionOriginal(interaction,'ไม่สามารถส่ง DM ได้: '+String(error?.message||'เกิดข้อผิดพลาด').slice(0,1400));}})();
+   if(ctx?.waitUntil)ctx.waitUntil(task);else await task;return deferred;
+  }
+ }
+ return respond({type:4,data:{content:'ไม่รองรับ Interaction ประเภทนี้',flags:64}});
+}
+async function ensureDiscordReportPanel(env){
+ const reportChannel=String(env.DISCORD_REPORT_CHANNEL_ID||''),issuesChannel=String(env.DISCORD_ISSUES_CHANNEL_ID||'');
+ if(!env.DISCORD_BOT_TOKEN||!reportChannel||!issuesChannel||!env.DISCORD_ADMIN_ROLE_ID||!env.DISCORD_PUBLIC_KEY)return {skipped:true};
+ const old=await env.DB.prepare("SELECT value FROM settings WHERE key='discord_report_panel_message_id'").first();
+ const oldChannel=await env.DB.prepare("SELECT value FROM settings WHERE key='discord_report_panel_channel_id'").first();
+ if(old?.value&&oldChannel?.value===reportChannel)return {exists:true,message_id:old.value};
+ const message=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages',{method:'POST',body:{
+  embeds:[{title:'พบปัญหาการใช้งาน SSFinance?',description:'กดปุ่ม **รายงานปัญหา** เพื่อเปิดแบบฟอร์มของ Discord โดยตรง\nรายละเอียดและรูปภาพจะถูกส่งไปยังทีม Admin ในห้องส่วนตัว',color:0x760d35,footer:{text:'SSFinance • Help Desk'}}],
+  components:[{type:1,components:[{type:2,style:1,label:'รายงานปัญหา',custom_id:'ssfinance:report:open'}]}],allowed_mentions:{parse:[]}
+ }});
+ await env.DB.batch([
+  env.DB.prepare("INSERT INTO settings(key,value) VALUES('discord_report_panel_message_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(message.id)),
+  env.DB.prepare("INSERT INTO settings(key,value) VALUES('discord_report_panel_channel_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(reportChannel)
+ ]);
+ return {created:true,message_id:String(message.id)};
+}
+function discordOAuthFail(url,message){
+ const target=new URL('/',url.origin);target.searchParams.set('discord_error',String(message||'Discord OAuth ไม่สำเร็จ').slice(0,240));return Response.redirect(target.toString(),303);
+}
+async function handleDiscordOAuthCallback(request,url,env){
+ if(url.searchParams.get('error'))return discordOAuthFail(url,'คุณยกเลิกหรือไม่อนุญาตการเชื่อมต่อ Discord');
+ const issuer=url.searchParams.get('iss');if(issuer&&issuer!=='https://discord.com')return discordOAuthFail(url,'ไม่สามารถยืนยันผู้ให้บริการ Discord ได้');
+ const code=String(url.searchParams.get('code')||''),state=String(url.searchParams.get('state')||'');
+ if(!code||!state||state.length>200)return discordOAuthFail(url,'ข้อมูลยืนยัน Discord ไม่ครบถ้วน');
+ const stateHash=await digest(state),stateRow=await env.DB.prepare('SELECT state_hash,user_id,flow,remember,code_verifier,expires_at FROM discord_oauth_states WHERE state_hash=?').bind(stateHash).first();
+ await env.DB.prepare('DELETE FROM discord_oauth_states WHERE state_hash=?').bind(stateHash).run();
+ if(!stateRow||Number(stateRow.expires_at)<Math.floor(Date.now()/1000))return discordOAuthFail(url,'ลิงก์ยืนยัน Discord หมดอายุ กรุณาเริ่มใหม่');
+ if(!env.DISCORD_CLIENT_ID||!env.DISCORD_CLIENT_SECRET)return discordOAuthFail(url,'ยังไม่ได้ตั้งค่า Discord OAuth2 Client ID และ Client Secret');
+ const redirectUri=url.origin+'/api/discord/oauth/callback';
+ const form=new URLSearchParams({client_id:String(env.DISCORD_CLIENT_ID),client_secret:String(env.DISCORD_CLIENT_SECRET),grant_type:'authorization_code',code,redirect_uri:redirectUri,code_verifier:String(stateRow.code_verifier)});
+ const tokenResponse=await fetch('https://discord.com/api/v10/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form});
+ const tokenData=await tokenResponse.json().catch(()=>({}));
+ if(!tokenResponse.ok||!tokenData.access_token)return discordOAuthFail(url,'Discord ไม่อนุญาตการยืนยันตัวตน กรุณาลองอีกครั้ง');
+ const userResponse=await fetch('https://discord.com/api/v10/users/@me',{headers:{Authorization:'Bearer '+tokenData.access_token}});
+ const discordUser=await userResponse.json().catch(()=>({}));
+ if(!userResponse.ok||!discordUser.id)return discordOAuthFail(url,'ไม่สามารถอ่านข้อมูลบัญชี Discord ได้');
+ const discordId=String(discordUser.id),username=String(discordUser.username||'Discord User').slice(0,100);
+ if(stateRow.flow==='link'){
+  const target=await env.DB.prepare('SELECT id,active FROM users WHERE id=?').bind(stateRow.user_id).first();
+  if(!target||Number(target.active)!==1)return discordOAuthFail(url,'ไม่พบบัญชี SSFinance ที่กำลังเชื่อมต่อ');
+  const rows=(await env.DB.prepare('SELECT user_id,discord_user_id FROM user_discord_accounts WHERE user_id=? OR discord_user_id=?').bind(target.id,discordId).all()).results||[];
+  const sameUser=rows.find(x=>x.user_id===target.id),sameDiscord=rows.find(x=>x.discord_user_id===discordId);
+  if(sameDiscord&&sameDiscord.user_id!==target.id)return discordOAuthFail(url,'บัญชี Discord นี้เชื่อมต่อกับบัญชี SSFinance อื่นแล้ว');
+  if(sameUser&&sameUser.discord_user_id!==discordId)return discordOAuthFail(url,'บัญชี SSFinance นี้เชื่อมต่อกับ Discord อื่นอยู่แล้ว กรุณายกเลิกการเชื่อมต่อเดิมก่อน');
+  await env.DB.prepare('INSERT INTO user_discord_accounts(user_id,discord_user_id,username,global_name,avatar) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET discord_user_id=excluded.discord_user_id,username=excluded.username,global_name=excluded.global_name,avatar=excluded.avatar,linked_at=CURRENT_TIMESTAMP')
+   .bind(target.id,discordId,username,String(discordUser.global_name||''),String(discordUser.avatar||'')).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),target.id,'link','discord_account',target.id,JSON.stringify({discord_user_id:discordId})).run();
+  const targetUrl=new URL('/',url.origin);targetUrl.searchParams.set('discord_link','success');return Response.redirect(targetUrl.toString(),303);
+ }
+ const user=await env.DB.prepare('SELECT u.* FROM user_discord_accounts d JOIN users u ON u.id=d.user_id WHERE d.discord_user_id=? AND u.active=1').bind(discordId).first();
+ if(!user)return discordOAuthFail(url,'ยังไม่พบบัญชี SSFinance ที่เชื่อมต่อกับ Discord นี้ กรุณาเข้าสู่ระบบด้วยบัญชีเดิมแล้วเชื่อมต่อ Discord ก่อน');
+ const factor=await env.DB.prepare('SELECT totp_enabled,totp_secret_enc FROM user_security_settings WHERE user_id=?').bind(user.id).first();
+ if(Number(factor?.totp_enabled)===1&&factor?.totp_secret_enc){
+  const challengeToken=crypto.randomUUID()+crypto.randomUUID(),expires=Math.floor(Date.now()/1000)+300;
+  await env.DB.prepare('DELETE FROM login_2fa_challenges WHERE user_id=?').bind(user.id).run();
+  await env.DB.prepare('INSERT INTO login_2fa_challenges(token_hash,user_id,remember,expires_at) VALUES(?,?,?,?)').bind(await digest(challengeToken),user.id,Number(stateRow.remember)===1?1:0,expires).run();
+  const targetUrl=new URL('/',url.origin);targetUrl.searchParams.set('discord_2fa',challengeToken);return Response.redirect(targetUrl.toString(),303);
+ }
+ const session=await createLoginSessionResponse(env,user,Number(stateRow.remember)===1),headers=new Headers(session.headers);
+ headers.set('Location','/?login=success');headers.set('Cache-Control','no-store');return new Response(null,{status:303,headers});
+}
+
 const YEAR_DATA_TABLES=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
 const YEAR_DELETE_ORDER=['file_attachments','contribution_period_exclusions','contribution_payments','reimbursement_approvals','reimbursement_requests','transactions','documents','contribution_periods','projects','notifications','audit_logs','bank_accounts'];
 const YEAR_INSERT_ORDER=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
@@ -2211,7 +2513,8 @@ function notifyAllChannels(env,ctx,message,pushMessage){
  const pushTask=sendWebPushToAll(env,{title:String(push.title||message?.title||'ประกาศจาก SSFinance'),body:String(push.body||plain||message?.subtitle||'มีประกาศใหม่จาก SSFinance'),url:String(push.url||'/'),tag:String(push.tag||'ssfinance-'+String(message?.title||'notice').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,'-').slice(0,50)),...(push.image?{image:push.image}:{})}).catch(error=>{console.error('Web Push notification failed',{title:message?.title,message:error?.message});return {sent:0,failed:1,error:true}});
  const emailBody=String(message?.text||[message?.title||'แจ้งเตือนระบบ',...(message?.fields||[]).map(field=>field.label+': '+field.value)].join('\n'));
  const emailTask=sendEmailToAllActiveUsers(env,String(message?.title||'แจ้งเตือนจาก SSFinance'),emailBody).catch(error=>{console.error('Email broadcast failed',{title:message?.title,message:error?.message});return {sent:0,failed:1}});
- const task=Promise.all([pushTask,emailTask]);
+ const discordTask=sendDiscordAutomaticNotification(env,message).catch(error=>{console.error('Discord automatic notification failed',{title:message?.title,message:error?.message});return {sent:0,failed:1}});
+ const task=Promise.all([pushTask,emailTask,discordTask]);
  if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
 }
 async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=null){
@@ -2277,6 +2580,7 @@ async function sendManualContributionReminder(env,userId=null,actorId=''){
 export default {async scheduled(controller,env,ctx){
  try{
   await processMaintenanceEnd(env,ctx);
+  try{await ensureDiscordReportPanel(env)}catch(error){console.error('Discord report panel setup failed',{message:error?.message})}
   if(await yearSetting(env,'year_switch_lock',''))return;
   const local=new Date(Number(controller?.scheduledTime||Date.now())+7*60*60*1000);
   if(local.getUTCMinutes()!==0)return;
@@ -2466,7 +2770,67 @@ if(url.pathname==='/api/passkeys/auth/verify'&&request.method==='POST'){
  }
 }
 if(url.pathname==='/api/logout'&&request.method==='POST'){const u=await userFor(request,env);const c=request.headers.get('Cookie')||'';const t=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(t)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(t)).run();return new Response('{}',{headers:{'content-type':'application/json','set-cookie':COOKIE+'=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'}})}
+
+if(url.pathname==='/api/discord/interactions'&&request.method==='POST')return await discordInteractionResponse(request,env,ctx);
+if(url.pathname==='/api/discord/oauth/start'&&request.method==='GET'){
+ const mode=String(url.searchParams.get('mode')||'login');
+ if(!['login','link'].includes(mode))return json({message:'ประเภทการเชื่อมต่อไม่ถูกต้อง'},400);
+ if(!env.DISCORD_CLIENT_ID||!env.DISCORD_CLIENT_SECRET)return discordOAuthFail(url,'ยังไม่ได้ตั้งค่า Discord OAuth2 ใน Cloudflare Worker');
+ let linkedUser=null;if(mode==='link'){linkedUser=await userFor(request,env);if(!linkedUser)return json({message:'กรุณาเข้าสู่ระบบก่อนเชื่อมต่อบัญชี Discord'},401)}
+ const state=crypto.randomUUID()+crypto.randomUUID(),verifier=discordBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+ const challenge=discordBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
+ const expires=Math.floor(Date.now()/1000)+600;
+ await env.DB.prepare('DELETE FROM discord_oauth_states WHERE expires_at<=?').bind(Math.floor(Date.now()/1000)).run();
+ await env.DB.prepare('INSERT INTO discord_oauth_states(state_hash,user_id,flow,remember,code_verifier,expires_at) VALUES(?,?,?,?,?,?)').bind(await digest(state),linkedUser?.id||null,mode,url.searchParams.get('remember')==='1'?1:0,verifier,expires).run();
+ const redirectUri=url.origin+'/api/discord/oauth/callback',authorize=new URL('https://discord.com/oauth2/authorize');
+ authorize.searchParams.set('client_id',String(env.DISCORD_CLIENT_ID));authorize.searchParams.set('response_type','code');authorize.searchParams.set('redirect_uri',redirectUri);authorize.searchParams.set('scope','identify');authorize.searchParams.set('state',state);authorize.searchParams.set('code_challenge',challenge);authorize.searchParams.set('code_challenge_method','S256');
+ return Response.redirect(authorize.toString(),302);
+}
+if(url.pathname==='/api/discord/oauth/callback'&&request.method==='GET')return await handleDiscordOAuthCallback(request,url,env);
+
 const u=await userFor(request,env);if(!u)return json({message:'กรุณาเข้าสู่ระบบใหม่อีกครั้ง'},401);
+
+
+if(url.pathname==='/api/discord/account'&&request.method==='GET'){
+ const account=await env.DB.prepare('SELECT discord_user_id,username,global_name,avatar,linked_at FROM user_discord_accounts WHERE user_id=?').bind(u.id).first();
+ return json({account:account||null});
+}
+if(url.pathname==='/api/discord/account'&&request.method==='DELETE'){
+ const result=await env.DB.prepare('DELETE FROM user_discord_accounts WHERE user_id=?').bind(u.id).run();
+ if((result.meta?.changes||0)===1)await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'unlink','discord_account',u.id,'{}').run();
+ return json({ok:true});
+}
+if(url.pathname==='/api/discord/channels'&&request.method==='GET'){
+ if(!discordCanManage(u))return json({message:'เฉพาะผู้ดูแลระบบสูงสุดและนักพัฒนาเท่านั้น'},403);
+ try{return json({channels:await discordGetGuildChannels(env),guild_id:String(env.DISCORD_GUILD_ID||'')})}
+ catch(error){return json({message:error.message||'ไม่สามารถโหลดห้อง Discord ได้'},503)}
+}
+if(url.pathname==='/api/discord/send'&&request.method==='POST'){
+ if(!discordCanManage(u))return json({message:'เฉพาะผู้ดูแลระบบสูงสุดและนักพัฒนาเท่านั้น'},403);
+ const value=await request.json().catch(()=>({})),channelId=String(value.channel_id||''),htmlContent=String(value.html||''),buttons=Array.isArray(value.buttons)?value.buttons.slice(0,5):[];
+ if(!channelId||!htmlContent.trim())return json({message:'กรุณาเลือกห้องและกรอกข้อความแจ้งเตือน'},400);
+ if(htmlContent.length>16000)return json({message:'เนื้อหา HTML ยาวเกินกำหนด'},400);
+ let channels;try{channels=await discordGetGuildChannels(env)}catch(error){return json({message:error.message||'ไม่สามารถอ่านห้อง Discord ได้'},503)}
+ if(!channels.some(channel=>channel.id===channelId))return json({message:'ไม่พบห้อง Discord ที่เลือกในเซิร์ฟเวอร์ที่ตั้งค่าไว้'},400);
+ const description=discordHtmlToMarkdown(htmlContent);if(!description)return json({message:'ไม่พบข้อความที่สามารถส่งได้'},400);
+ const components=[];
+ for(const item of buttons){
+  const label=String(item?.label||'').trim().slice(0,80),kind=String(item?.target_type||''),target=String(item?.target_value||'');
+  if(!label)continue;
+  let destination='';
+  if(kind==='url'){if(!/^https:\/\//i.test(target)||target.length>512)return json({message:'URL ของปุ่มต้องเป็น https:// และไม่เกิน 512 ตัวอักษร'},400);destination=target}
+  else if(kind==='internal'){const menu=discordInternalMenus();if(!Object.prototype.hasOwnProperty.call(menu,target))return json({message:'เลือกเมนูภายในระบบไม่ถูกต้อง'},400);const dest=new URL('/',url.origin);dest.searchParams.set('ss_open_menu',target);destination=dest.toString()}
+  else return json({message:'รูปแบบปุ่มไม่ถูกต้อง'},400);
+  components.push({type:2,style:5,label,url:destination});
+ }
+ const payload={embeds:[{title:'ประกาศจาก SSFinance',description,color:0x760d35,footer:{text:'SSFinance'},timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}};
+ if(components.length)payload.components=[{type:1,components}];
+ try{
+  const sent=await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload});
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','discord_notification',String(sent.id||''),JSON.stringify({channel_id:channelId,button_count:components.length})).run();
+  return json({ok:true,message_id:String(sent.id||''),channel_id:channelId});
+ }catch(error){return json({message:error.message||'ส่งการแจ้งเตือน Discord ไม่สำเร็จ'},502)}
+}
 
 if(url.pathname==='/api/security/passkeys'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT id,device_name,transports,rp_id,created_at,last_used_at FROM passkey_credentials WHERE user_id=? ORDER BY created_at DESC').bind(u.id).all();
