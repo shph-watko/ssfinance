@@ -1770,7 +1770,7 @@ function passkeyReadAuthenticatorFlags(authenticatorData){
 }
 function passkeyEcdsaSignatureRaw(signature,size=32){
  const bytes=signature instanceof Uint8Array?signature:new Uint8Array(signature);
- if(bytes.length===size*2&&bytes[0]!==0x30)return bytes;
+ if(bytes.length===size*2)return bytes;
  if(bytes[0]!==0x30)throw new Error('รูปแบบลายเซ็น Passkey ไม่ถูกต้อง');
  let offset=1,sequenceLength=bytes[offset++];
  if(sequenceLength&0x80){const count=sequenceLength&0x7f;if(count<1||count>2||offset+count>bytes.length)throw new Error('ลายเซ็น Passkey ไม่ถูกต้อง');sequenceLength=0;for(let i=0;i<count;i++)sequenceLength=(sequenceLength<<8)|bytes[offset++];}
