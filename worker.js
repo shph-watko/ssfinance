@@ -1947,11 +1947,16 @@ async function discordSendAutomaticNotification(env,message){
  else if(message?.discordCategory==='members'||/สมาชิก|ผู้ใช้|บัญชีผู้ใช้|สมาชิกใหม่|เปลี่ยนสิทธิ์/i.test(search))key='DISCORD_MEMBERS_CHANNEL_ID';
  const channelId=String(env[key]||'').trim();if(!channelId)return {skipped:true};
  const description=discordHtmlToMarkdown(message?.mode==='card'?(message?.subtitle||''):rawBody).slice(0,4000);
- const fields=(Array.isArray(message?.fields)?message.fields:[]).slice(0,25).map(field=>({
-  name:String(field?.label||'รายละเอียด').trim().slice(0,256)||'รายละเอียด',
-  value:String(field?.value??'—').trim().slice(0,1024)||'—',
-  inline:field?.inline!==false
- }));
+ let remaining=Math.max(0,5800-title.length-description.length-40);
+ const fields=[];
+ for(const field of (Array.isArray(message?.fields)?message.fields:[]).slice(0,25)){
+  if(remaining<8)break;
+  const name=String(field?.label||'รายละเอียด').trim().slice(0,Math.min(256,remaining-2))||'รายละเอียด';
+  const value=String(field?.value??'—').trim().slice(0,Math.min(1024,remaining-name.length-2))||'—';
+  if(!value)break;
+  fields.push({name,value,inline:field?.inline!==false});
+  remaining-=name.length+value.length;
+ }
  let color=0x760d35;
  if(typeof message?.color==='number'&&Number.isInteger(message.color)&&message.color>=0&&message.color<=0xffffff)color=message.color;
  else if(typeof message?.color==='string'&&/^#[0-9a-f]{6}$/i.test(message.color))color=parseInt(message.color.slice(1),16);
