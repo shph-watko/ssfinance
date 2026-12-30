@@ -1926,10 +1926,7 @@ function discordInternalMenus(){
  return {
   dashboard:'หน้าหลัก',finance:'การเงิน',contributions:'เงินสมทบสาขา',reimbursements:'เบิกจ่าย / ขออนุมัติ',
   projects:'โครงการและกิจกรรม',documents:'เอกสารและไฟล์',reports:'รายงาน',members:'สมาชิกและสิทธิ์',
-  settings:'ตั้งค่าระบบ',audit:'ประวัติการดำเนินการ',announcements:'จัดการแจ้งเตือน',
-  'pwa-install':'ติดตั้งแอป SSFinance','web-push-manager':'จัดการ Web Push',
-  'discord-account':'เชื่อมต่อบัญชี Discord','discord-notifications':'ส่งการแจ้งเตือน Discord',
-  'security-2fa':'2FA','security-email':'Email','security-passkeys':'Passkey'
+  settings:'ตั้งค่าระบบ',announcements:'จัดการแจ้งเตือน','discord-account':'เชื่อมต่อบัญชี Discord'
  };
 }
 async function discordGetGuildChannels(env){
@@ -1941,12 +1938,23 @@ async function discordGetGuildChannels(env){
 async function discordSendAutomaticNotification(env,message){
  if(!env.DISCORD_BOT_TOKEN)return {skipped:true};
  const title=String(message?.title||'แจ้งเตือนจาก SSFinance').slice(0,256);
- const body=String(message?.text||message?.subtitle||title).replace(/^\*SSFinance\s*\|[^\n]*\*\s*/i,'').slice(0,3800);
- const search=title+' '+body;let key='DISCORD_SYSTEM_CHANNEL_ID';
+ const rawBody=String(message?.text||message?.subtitle||title).replace(/^\*SSFinance\s*\|[^\n]*\*\s*/i,'').trim();
+ const search=title+' '+rawBody;let key='DISCORD_SYSTEM_CHANNEL_ID';
  if(message?.discordCategory==='finance'||/เงินสมทบ|เบิกจ่าย|การเงิน|ธุรกรรม|บัญชีธนาคาร|ชำระเงิน/i.test(search))key='DISCORD_FINANCE_CHANNEL_ID';
  else if(message?.discordCategory==='members'||/สมาชิก|ผู้ใช้|บัญชีผู้ใช้|สมาชิกใหม่|เปลี่ยนสิทธิ์/i.test(search))key='DISCORD_MEMBERS_CHANNEL_ID';
  const channelId=String(env[key]||'').trim();if(!channelId)return {skipped:true};
- const payload={embeds:[{title,description:discordHtmlToMarkdown(body),color:0x760d35,footer:{text:'SSFinance'},timestamp:new Date().toISOString()}],allowed_mentions:{parse:[]}};
+ const description=discordHtmlToMarkdown(message?.mode==='card'?(message?.subtitle||''):rawBody).slice(0,4000);
+ const fields=(Array.isArray(message?.fields)?message.fields:[]).slice(0,25).map(field=>({
+  name:String(field?.label||'รายละเอียด').trim().slice(0,256)||'รายละเอียด',
+  value:String(field?.value??'—').trim().slice(0,1024)||'—',
+  inline:field?.inline!==false
+ }));
+ let color=0x760d35;
+ if(typeof message?.color==='number'&&Number.isInteger(message.color)&&message.color>=0&&message.color<=0xffffff)color=message.color;
+ else if(typeof message?.color==='string'&&/^#[0-9a-f]{6}$/i.test(message.color))color=parseInt(message.color.slice(1),16);
+ const embed={title,description,color,footer:{text:'SSFinance'},timestamp:new Date().toISOString()};
+ if(fields.length)embed.fields=fields;
+ const payload={embeds:[embed],allowed_mentions:{parse:[]}};
  return await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload});
 }
 async function discordPostMessageWithFiles(env,channelId,payload,files=[]){
@@ -2069,6 +2077,15 @@ async function discordInteractionResponse(request,env,ctx){
  let interaction;try{interaction=JSON.parse(raw)}catch(_){return new Response('Invalid JSON',{status:400})}
  const respond=data=>new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
  if(interaction.type===1)return respond({type:1});
+ if([3,5].includes(Number(interaction.type))&&interaction.id){
+  try{
+   await env.DB.prepare('INSERT INTO discord_interaction_receipts(interaction_id,expires_at) VALUES(?,?)').bind(String(interaction.id),Math.floor(Date.now()/1000)+900).run();
+   await env.DB.prepare('DELETE FROM discord_interaction_receipts WHERE expires_at<=?').bind(Math.floor(Date.now()/1000)).run();
+  }catch(error){
+   if(/unique|constraint/i.test(String(error?.message||error)))return respond({type:4,data:{content:'คำขอนี้ถูกดำเนินการไปแล้ว',flags:64}});
+   throw error;
+  }
+ }
  if(interaction.type===3){
   const customId=String(interaction.data?.custom_id||'');
   if(customId==='ssfinance:report:open'){
@@ -2826,7 +2843,7 @@ if(url.pathname==='/api/discord/send'&&request.method==='POST'){
   if(!label)continue;
   let destination='';
   if(kind==='url'){if(!/^https:\/\//i.test(target)||target.length>512)return json({message:'URL ของปุ่มต้องเป็น https:// และไม่เกิน 512 ตัวอักษร'},400);destination=target}
-  else if(kind==='internal'){const menu=discordInternalMenus();if(!Object.prototype.hasOwnProperty.call(menu,target))return json({message:'เลือกเมนูภายในระบบไม่ถูกต้อง'},400);const dest=new URL('/',url.origin);dest.searchParams.set('ss_open_menu',target);destination=dest.toString()}
+  else if(kind==='internal'){const menu=discordInternalMenus();if(!Object.prototype.hasOwnProperty.call(menu,target))return json({message:'เลือกเมนูภายในระบบไม่ถูกต้อง'},400);const dest=new URL('/',url.origin);if(target!=='dashboard')dest.searchParams.set('ss_open_menu',target);destination=dest.toString()}
   else return json({message:'รูปแบบปุ่มไม่ถูกต้อง'},400);
   components.push({type:2,style:5,label,url:destination});
  }
