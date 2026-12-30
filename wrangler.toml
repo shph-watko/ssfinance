@@ -21,3 +21,16 @@ crons = ["* * * * *"]
 
 [vars]
 GOOGLE_OAUTH_CLIENT_ID = "1071937709481-cgahltei9qdkahk6sodbomrlqk0rfabb.apps.googleusercontent.com"
+DISCORD_CLIENT_ID = ""
+DISCORD_PUBLIC_KEY = ""
+DISCORD_GUILD_ID = ""
+DISCORD_SYSTEM_CHANNEL_ID = ""
+DISCORD_FINANCE_CHANNEL_ID = ""
+DISCORD_MEMBERS_CHANNEL_ID = ""
+DISCORD_REPORT_CHANNEL_ID = ""
+DISCORD_ISSUES_CHANNEL_ID = ""
+DISCORD_ADMIN_ROLE_ID = ""
+
+# Secrets (set separately; never commit):
+# wrangler secret put DISCORD_BOT_TOKEN
+# wrangler secret put DISCORD_CLIENT_SECRET
