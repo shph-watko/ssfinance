@@ -2837,7 +2837,9 @@ if(url.pathname==='/api/login'&&request.method==='POST'){
  const remember=(v.remember==='1'||v.remember===true);
  const factor=await env.DB.prepare('SELECT totp_enabled,totp_secret_enc FROM user_security_settings WHERE user_id=?').bind(user.id).first();
  if(Number(factor?.totp_enabled)===1&&factor?.totp_secret_enc){const challengeToken=crypto.randomUUID()+crypto.randomUUID(),expires=Math.floor(Date.now()/1000)+300;await env.DB.prepare('DELETE FROM login_2fa_challenges WHERE user_id=?').bind(user.id).run();await env.DB.prepare('INSERT INTO login_2fa_challenges(token_hash,user_id,remember,expires_at) VALUES(?,?,?,?)').bind(await digest(challengeToken),user.id,remember?1:0,expires).run();return json({ok:true,requires_2fa:true,challenge_token:challengeToken,expires_in:300})}
- return await createLoginSessionResponse(env,user,remember);
+ const sessionResponse=await createLoginSessionResponse(env,user,remember);
+ if(!isJson&&sessionResponse.ok){const redirectHeaders=new Headers(sessionResponse.headers);redirectHeaders.set('Location','/?login=success');redirectHeaders.set('Cache-Control','no-store');return new Response(null,{status:303,headers:redirectHeaders});}
+ return sessionResponse;
 }
 if(url.pathname==='/api/login/google'&&request.method==='POST'){
  const value=await request.json().catch(()=>({})),credential=String(value.credential||''),clientId=String(env.GOOGLE_CHAT_OAUTH_CLIENT_ID||'');
