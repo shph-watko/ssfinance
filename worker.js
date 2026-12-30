@@ -1703,7 +1703,8 @@ function passkeyToBase64url(value){
  return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 }
 function passkeyFromBase64url(value){
- const text=String(value||'').replace(/-/g,'+').replace(/_/g,'/');
+ const source=String(value||'');if(source.length>65536)throw new Error('ข้อมูล Passkey มีขนาดใหญ่เกินไป');
+ const text=source.replace(/-/g,'+').replace(/_/g,'/');
  const raw=atob(text+'='.repeat((4-text.length%4)%4));
  const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
  return bytes;
@@ -1810,13 +1811,13 @@ async function passkeyParseAttestation(encoded,rpId){
  const attestation=passkeyReadCbor(passkeyFromBase64url(encoded)).value;
  if(!(attestation instanceof Map)||passkeyMapGet(attestation,'fmt')!=='none')throw new Error('อุปกรณ์ส่งข้อมูลลงทะเบียน Passkey ในรูปแบบที่ไม่รองรับ');
  const authenticatorData=passkeyMapGet(attestation,'authData');
- if(!(authenticatorData instanceof Uint8Array)||authenticatorData.length<55)throw new Error('ข้อมูล Passkey จากอุปกรณ์ไม่ครบ');
+ if(!(authenticatorData instanceof Uint8Array)||authenticatorData.length<55||authenticatorData.length>16384)throw new Error('ข้อมูล Passkey จากอุปกรณ์ไม่ครบ');
  if(!await passkeyRpHashMatches(authenticatorData,rpId))throw new Error('โดเมนของ Passkey ไม่ตรงกับเว็บไซต์นี้');
  const flags=passkeyReadAuthenticatorFlags(authenticatorData);
  if(!flags.userPresent||!flags.userVerified||!flags.attestedData)throw new Error('อุปกรณ์ไม่ได้ยืนยันตัวตนเพื่อสร้าง Passkey');
  let offset=37+16;
  const idLength=(authenticatorData[offset]<<8)|authenticatorData[offset+1];offset+=2;
- if(!idLength||offset+idLength>=authenticatorData.length)throw new Error('Credential ID ของ Passkey ไม่ถูกต้อง');
+ if(!idLength||idLength>1024||offset+idLength>=authenticatorData.length)throw new Error('Credential ID ของ Passkey ไม่ถูกต้อง');
  const credentialId=authenticatorData.slice(offset,offset+idLength);offset+=idLength;
  const keyStart=offset,keyResult=passkeyReadCbor(authenticatorData,keyStart);
  if(!(keyResult.value instanceof Map))throw new Error('ไม่พบกุญแจสาธารณะของ Passkey');
