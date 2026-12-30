@@ -2021,6 +2021,8 @@ async function discordCreateReport(env,interaction){
  const fields=discordExtractModalFields(interaction.data?.components||[]),details=String(fields.issue_description||'').trim();
  if(details.length<5)throw new Error('กรุณาระบุรายละเอียดปัญหาอย่างน้อย 5 ตัวอักษร');
  if(details.length>4000)throw new Error('รายละเอียดปัญหายาวเกินกำหนด');
+ if(!env.DISCORD_REPORT_CHANNEL_ID||!env.DISCORD_ISSUES_CHANNEL_ID)throw new Error('ยังไม่ได้ตั้งค่าห้องรายงานปัญหาและห้องสำหรับ Admin');
+ if(env.DISCORD_GUILD_ID&&String(interaction.guild_id||'')!==String(env.DISCORD_GUILD_ID))throw new Error('รายงานนี้มาจากเซิร์ฟเวอร์ที่ไม่ได้ตั้งค่าไว้');
  const files=await discordReadInteractionFiles(interaction,'issue_images'),discordUser=interaction.member?.user||interaction.user||{};
  if(!discordUser.id)throw new Error('ไม่พบข้อมูลผู้รายงาน');
  const record=await discordInsertReport(env,discordUser,details),reporter=String(discordUser.global_name||discordUser.username||'สมาชิก Discord');
@@ -2047,6 +2049,7 @@ async function discordSendReportReply(env,interaction,reportId){
  const adminRole=String(env.DISCORD_ADMIN_ROLE_ID||''),roles=interaction.member?.roles||[];
  if(!adminRole||!roles.includes(adminRole))throw new Error('เฉพาะ Role Admin เท่านั้นที่ตอบกลับรายงานได้');
  if(String(interaction.channel_id||'')!==String(env.DISCORD_ISSUES_CHANNEL_ID||''))throw new Error('ไม่สามารถตอบกลับรายงานจากห้องนี้ได้');
+ if(env.DISCORD_GUILD_ID&&String(interaction.guild_id||'')!==String(env.DISCORD_GUILD_ID))throw new Error('คำขอนี้มาจากเซิร์ฟเวอร์ที่ไม่ได้ตั้งค่าไว้');
  const report=await env.DB.prepare('SELECT * FROM discord_reports WHERE id=?').bind(reportId).first();if(!report)throw new Error('ไม่พบรายงานที่ต้องการตอบกลับ');
  const fields=discordExtractModalFields(interaction.data?.components||[]),details=String(fields.reply_details||'').trim();
  if(details.length<2)throw new Error('กรุณากรอกรายละเอียดคำตอบ');
@@ -2101,7 +2104,7 @@ async function discordInteractionResponse(request,env,ctx){
   }
   const replyMatch=customId.match(/^ssfinance:reply:([0-9a-f-]{36})$/i);
   if(replyMatch){
-   const allowed=String(interaction.channel_id||'')===String(env.DISCORD_ISSUES_CHANNEL_ID||'')&&String(env.DISCORD_ADMIN_ROLE_ID||'')!==''&&(interaction.member?.roles||[]).includes(String(env.DISCORD_ADMIN_ROLE_ID));
+   const allowed=String(interaction.channel_id||'')===String(env.DISCORD_ISSUES_CHANNEL_ID||'')&&(!env.DISCORD_GUILD_ID||String(interaction.guild_id||'')===String(env.DISCORD_GUILD_ID))&&String(env.DISCORD_ADMIN_ROLE_ID||'')!==''&&(interaction.member?.roles||[]).includes(String(env.DISCORD_ADMIN_ROLE_ID));
    if(!allowed)return respond({type:4,data:{content:'ไม่มีสิทธิ์ตอบกลับรายงานนี้',flags:64}});
    const report=await env.DB.prepare('SELECT id FROM discord_reports WHERE id=?').bind(replyMatch[1]).first();
    if(!report)return respond({type:4,data:{content:'ไม่พบรายงานที่ต้องการตอบกลับ',flags:64}});
