@@ -50,3 +50,10 @@ CREATE TABLE IF NOT EXISTS discord_report_replies (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_discord_report_replies_report ON discord_report_replies(report_id,created_at);
+
+CREATE TABLE IF NOT EXISTS discord_interaction_receipts (
+ interaction_id TEXT PRIMARY KEY,
+ expires_at INTEGER NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_discord_interaction_receipts_expiry ON discord_interaction_receipts(expires_at);
