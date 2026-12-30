@@ -110,7 +110,9 @@ function bindLoginForm(f){
   if(errorBox){errorBox.textContent='';errorBox.style.display='none'}
   try{
    await api('/login',{method:'POST',credentials:'include',body:JSON.stringify({username,password,remember:remember.checked&&rememberConfirmed})});
-   window.location.replace('/?login=success&_ss_login_refresh='+Date.now());
+   const session=await api('/me');
+   if(!session.user)throw new Error('เข้าสู่ระบบแล้วแต่ไม่พบ Session ของบัญชี');
+   await window.dashboard();
   }catch(err){
    const message='ไม่สามารถเข้าสู่ระบบได้: '+(err.message||'เกิดข้อผิดพลาด ไม่สามารถทำรายการได้');
    if(errorBox){errorBox.textContent=message;errorBox.style.display='block'}
