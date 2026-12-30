@@ -1943,8 +1943,12 @@ async function discordSendAutomaticNotification(env,message){
  const title=String(message?.title||'แจ้งเตือนจาก SSFinance').slice(0,256);
  const rawBody=String(message?.text||message?.subtitle||title).replace(/^\*SSFinance\s*\|[^\n]*\*\s*/i,'').trim();
  const search=title+' '+rawBody;let key='DISCORD_SYSTEM_CHANNEL_ID';
- if(message?.discordCategory==='finance'||/เงินสมทบ|เบิกจ่าย|การเงิน|ธุรกรรม|บัญชีธนาคาร|ชำระเงิน/i.test(search))key='DISCORD_FINANCE_CHANNEL_ID';
- else if(message?.discordCategory==='members'||/สมาชิก|ผู้ใช้|บัญชีผู้ใช้|สมาชิกใหม่|เปลี่ยนสิทธิ์/i.test(search))key='DISCORD_MEMBERS_CHANNEL_ID';
+ if(message?.discordCategory==='finance')key='DISCORD_FINANCE_CHANNEL_ID';
+ else if(message?.discordCategory==='members')key='DISCORD_MEMBERS_CHANNEL_ID';
+ else if(message?.discordCategory!=='system'){
+  if(/เงินสมทบ|เบิกจ่าย|การเงิน|ธุรกรรม|บัญชีธนาคาร|ชำระเงิน/i.test(search))key='DISCORD_FINANCE_CHANNEL_ID';
+  else if(/สมาชิก|ผู้ใช้|บัญชีผู้ใช้|สมาชิกใหม่|เปลี่ยนสิทธิ์/i.test(search))key='DISCORD_MEMBERS_CHANNEL_ID';
+ }
  const channelId=String(env[key]||'').trim();if(!channelId)return {skipped:true};
  const description=discordHtmlToMarkdown(message?.mode==='card'?(message?.subtitle||''):rawBody).slice(0,4000);
  let remaining=Math.max(0,5800-title.length-description.length-40);
@@ -2642,7 +2646,7 @@ export default {async scheduled(controller,env,ctx){
   if((created.meta?.changes||0)!==1)return;
   await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),'admin-001','auto_create','contribution_period',id,JSON.stringify({week_start:date,amount,due_at:due})).run();
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'สร้างรอบเงินสมทบประจำสัปดาห์แล้ว',title+' กำหนดชำระภายในวันพุธ '+due).run();
-   notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบประจำสัปดาห์',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบประจำสัปดาห์แล้ว\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบประจำสัปดาห์',body:'ระบบเปิดรอบเงินสมทบประจำสัปดาห์แล้ว กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน',url:'/?view=contributions',tag:'ssfinance-contribution-round'});
+   notifyAllChannels(env,ctx,{mode:'text',discordCategory:'finance',title:'เปิดรอบเงินสมทบประจำสัปดาห์',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบประจำสัปดาห์แล้ว\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบประจำสัปดาห์',body:'ระบบเปิดรอบเงินสมทบประจำสัปดาห์แล้ว กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบกำหนดชำระและรายละเอียดของท่าน',url:'/?view=contributions',tag:'ssfinance-contribution-round'});
  }catch(error){console.error('SSFinance scheduled task failed',{cron:controller?.cron,message:error?.message})}
 },async fetch(request,env,ctx){try{const url=new URL(request.url);if(request.method==='GET'&&(url.searchParams.has('username')||url.searchParams.has('password'))){url.search='';return Response.redirect(url.toString(),303)}
 if(request.method==='GET'&&url.pathname==='/manifest.webmanifest'){
@@ -3164,7 +3168,7 @@ if(url.pathname.startsWith('/api/developer/')){
   if(enabled){
    const detail='กำหนดการปิดปรับปรุงระบบ SSFinance\nเริ่มปิดปรับปรุง: '+thaiMaintenanceDate(startAt)+(noEnd?'\nสิ้นสุด: ไม่มีกำหนด':'\nสิ้นสุดการปิดปรับปรุง: '+thaiMaintenanceDate(endAt));
    const title='แจ้งกำหนดการปิดปรับปรุงระบบ';
-   notifyAllChannels(env,ctx,{mode:'text',title,text:'*SSFinance | แจ้งข่าวสารสาขา*\n'+detail+'\nระบบจะแจ้งให้ทราบอีกครั้งเมื่อสิ้นสุดการปรับปรุง'},{title,body:detail,url:'/',tag:'ssfinance-maintenance-scheduled'});
+   notifyAllChannels(env,ctx,{mode:'text',discordCategory:'system',title,text:'*SSFinance | แจ้งข่าวสารสาขา*\n'+detail+'\nระบบจะแจ้งให้ทราบอีกครั้งเมื่อสิ้นสุดการปรับปรุง'},{title,body:detail,url:'/',tag:'ssfinance-maintenance-scheduled'});
   }
   return json({ok:true,active:maintenanceIsActive(await maintenanceConfig(env))});
  }
@@ -3196,7 +3200,7 @@ if(url.pathname.startsWith('/api/developer/')){
   const allRoles=priorityRole==='all',orderedRoles=allRoles?[]:[priorityRole,...DEVELOPER_ROLES.filter(role=>role!==priorityRole)];
   const statements=[env.DB.prepare('UPDATE developer_releases SET active=0 WHERE active=1'),env.DB.prepare('INSERT INTO developer_releases(version,description,snapshot_key,created_by,active) VALUES(?,?,?,?,1)').bind(version,description,snapshotKey,u.id),env.DB.prepare('INSERT INTO developer_release_modes(version,all_roles) VALUES(?,?)').bind(version,allRoles?1:0),...orderedRoles.map((role,index)=>env.DB.prepare('INSERT INTO developer_release_targets(version,role,priority_order) VALUES(?,?,?)').bind(version,role,index+1)),env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','developer_release',version,JSON.stringify({description,priority_role:priorityRole,all_roles:allRoles,role_order:allRoles?['ทุกสิทธิ์พร้อมกัน']:orderedRoles}))];
   await env.DB.batch(statements);
-  notifyAllChannels(env,ctx,{mode:'text',title:'มีระบบเวอร์ชันใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nมีระบบเวอร์ชันใหม่ '+version+'\nรายละเอียด: '+description+'\nระบบจะทยอยเปิดให้อัปเดตตามกลุ่มเป้าหมายที่กำหนด เมื่อถึงสิทธิ์ของท่าน ระบบจะแสดงหน้าต่างแจ้งให้อัปเดต\nกรุณาติดตามประกาศในระบบ'},{title:'มีระบบเวอร์ชันใหม่ '+version,body:description+' เมื่อถึงกลุ่มเป้าหมายของท่าน ระบบจะแสดงหน้าต่างให้อัปเดต',url:'/',tag:'ssfinance-release-'+version});
+  notifyAllChannels(env,ctx,{mode:'text',discordCategory:'system',title:'มีระบบเวอร์ชันใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nมีระบบเวอร์ชันใหม่ '+version+'\nรายละเอียด: '+description+'\nระบบจะทยอยเปิดให้อัปเดตตามกลุ่มเป้าหมายที่กำหนด เมื่อถึงสิทธิ์ของท่าน ระบบจะแสดงหน้าต่างแจ้งให้อัปเดต\nกรุณาติดตามประกาศในระบบ'},{title:'มีระบบเวอร์ชันใหม่ '+version,body:description+' เมื่อถึงกลุ่มเป้าหมายของท่าน ระบบจะแสดงหน้าต่างให้อัปเดต',url:'/',tag:'ssfinance-release-'+version});
   return json({ok:true,version,priority_role:priorityRole,role_order:orderedRoles});
  }
  return json({message:'ไม่พบรายการนักพัฒนา'},404);
@@ -3660,7 +3664,7 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
  const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first(),late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
  await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,dueAt,amount,late,u.id).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
- notifyAllChannels(env,ctx,{mode:'text',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+String(v.title).trim()+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?view=contributions',tag:'ssfinance-contribution-'+String(v.title).trim()});
+ notifyAllChannels(env,ctx,{mode:'text',discordCategory:'finance',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+String(v.title).trim()+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?view=contributions',tag:'ssfinance-contribution-'+String(v.title).trim()});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/contributions/member-debt'&&request.method==='DELETE'){
@@ -3919,7 +3923,7 @@ if(url.pathname==='/api/projects'&&request.method==='POST'){
  const v=await request.json(),budget=Math.round(Number(v.budget_amount)*100);if(!v.name||!Number.isSafeInteger(budget)||budget<0)return json({message:'กรุณาตรวจสอบข้อมูลงบประมาณ'},400);
  const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO projects(id,name,description,budget_amount,owner_id,start_date,end_date) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.name).trim(),String(v.description||''),budget,u.id,v.start_date||null,v.end_date||null).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','project',id).run();
- notifyAllChannels(env,ctx,{mode:'text',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'},{title:'มีโครงการและกิจกรรมใหม่: '+String(v.name).trim(),body:String(v.description||'').trim()||'มีโครงการหรือกิจกรรมใหม่ในระบบ SSFinance กรุณาเข้าสู่ระบบเพื่อดูรายละเอียด',url:'/?view=projects',tag:'ssfinance-project-'+crypto.randomUUID()});
+ notifyAllChannels(env,ctx,{mode:'text',discordCategory:'system',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'},{title:'มีโครงการและกิจกรรมใหม่: '+String(v.name).trim(),body:String(v.description||'').trim()||'มีโครงการหรือกิจกรรมใหม่ในระบบ SSFinance กรุณาเข้าสู่ระบบเพื่อดูรายละเอียด',url:'/?view=projects',tag:'ssfinance-project-'+crypto.randomUUID()});
  return json({ok:true,id});
 }
 if(url.pathname==='/api/documents'&&request.method==='GET'){
