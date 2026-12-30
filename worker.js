@@ -1627,6 +1627,135 @@ async function releaseStatus(env,user){
 async function digest(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function passwordHash(password,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},key,256);return [...new Uint8Array(bits)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 
+
+function passkeyToBase64url(value){
+ const bytes=value instanceof Uint8Array?value:new Uint8Array(value);
+ let binary='';for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);
+ return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function passkeyFromBase64url(value){
+ const text=String(value||'').replace(/-/g,'+').replace(/_/g,'/');
+ const raw=atob(text+'='.repeat((4-text.length%4)%4));
+ const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+ return bytes;
+}
+function passkeyEqualBytes(a,b){
+ if(!a||!b||a.length!==b.length)return false;
+ let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;
+}
+function passkeyReadCbor(bytes,offset=0){
+ if(!(bytes instanceof Uint8Array)||offset>=bytes.length)throw new Error('ข้อมูล Passkey ไม่สมบูรณ์');
+ const initial=bytes[offset++],major=initial>>5,additional=initial&31;
+ if(major===7){
+  if(additional===20)return {value:false,offset};
+  if(additional===21)return {value:true,offset};
+  if(additional===22||additional===23)return {value:null,offset};
+  if(additional===26){if(offset+4>bytes.length)throw new Error('ข้อมูล CBOR ไม่ครบ');const value=new DataView(bytes.buffer,bytes.byteOffset+offset,4).getFloat32(0,false);return {value,offset:offset+4};}
+  if(additional===27){if(offset+8>bytes.length)throw new Error('ข้อมูล CBOR ไม่ครบ');const value=new DataView(bytes.buffer,bytes.byteOffset+offset,8).getFloat64(0,false);return {value,offset:offset+8};}
+  throw new Error('ชนิดข้อมูล CBOR ไม่รองรับ');
+ }
+ let length;
+ if(additional<24)length=additional;
+ else if(additional===24){if(offset+1>bytes.length)throw new Error('ข้อมูล CBOR ไม่ครบ');length=bytes[offset++];}
+ else if(additional===25){if(offset+2>bytes.length)throw new Error('ข้อมูล CBOR ไม่ครบ');length=new DataView(bytes.buffer,bytes.byteOffset+offset,2).getUint16(0,false);offset+=2;}
+ else if(additional===26){if(offset+4>bytes.length)throw new Error('ข้อมูล CBOR ไม่ครบ');length=new DataView(bytes.buffer,bytes.byteOffset+offset,4).getUint32(0,false);offset+=4;}
+ else if(additional===27){if(offset+8>bytes.length)throw new Error('ข้อมูล CBOR ไม่ครบ');const n=new DataView(bytes.buffer,bytes.byteOffset+offset,8).getBigUint64(0,false);if(n>BigInt(Number.MAX_SAFE_INTEGER))throw new Error('ข้อมูล CBOR มีขนาดใหญ่เกินไป');length=Number(n);offset+=8;}
+ else throw new Error('ข้อมูล CBOR แบบไม่ระบุขนาดไม่รองรับ');
+ if(major===0)return {value:length,offset};
+ if(major===1)return {value:-1-length,offset};
+ if(major===2||major===3){
+  if(offset+length>bytes.length)throw new Error('ข้อมูล CBOR ไม่ครบ');
+  const part=bytes.slice(offset,offset+length);
+  return {value:major===2?part:new TextDecoder().decode(part),offset:offset+length};
+ }
+ if(major===4){
+  const values=[];for(let i=0;i<length;i++){const item=passkeyReadCbor(bytes,offset);values.push(item.value);offset=item.offset;}
+  return {value:values,offset};
+ }
+ if(major===5){
+  const values=new Map();for(let i=0;i<length;i++){const key=passkeyReadCbor(bytes,offset);const value=passkeyReadCbor(bytes,key.offset);values.set(key.value,value.value);offset=value.offset;}
+  return {value:values,offset};
+ }
+ if(major===6){return passkeyReadCbor(bytes,offset);}
+ throw new Error('ข้อมูล CBOR ไม่รองรับ');
+}
+function passkeyMapGet(map,key){return map instanceof Map?map.get(key):undefined;}
+function passkeyClientData(encoded,type,challenge,origin){
+ const data=JSON.parse(new TextDecoder().decode(passkeyFromBase64url(encoded)));
+ if(data.type!==type||data.challenge!==challenge||data.origin!==origin||data.crossOrigin===true)throw new Error('การยืนยัน Passkey ไม่ตรงกับคำขอ กรุณาลองใหม่');
+ return data;
+}
+async function passkeyRequestContext(request){
+ const url=new URL(request.url),origin=request.headers.get('Origin')||'';
+ if(url.protocol!=='https:'||!origin||origin!==url.origin)throw new Error('คำขอ Passkey ต้องมาจากเว็บไซต์ที่ปลอดภัยเดียวกัน');
+ return {rpId:url.hostname.toLowerCase(),origin};
+}
+async function passkeyRpHashMatches(authenticatorData,rpId){
+ if(!(authenticatorData instanceof Uint8Array)||authenticatorData.length<37)return false;
+ const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(rpId)));
+ return passkeyEqualBytes(authenticatorData.slice(0,32),hash);
+}
+function passkeyReadAuthenticatorFlags(authenticatorData){
+ if(authenticatorData.length<37)throw new Error('ข้อมูล Authenticator ไม่ครบ');
+ const flags=authenticatorData[32],counter=new DataView(authenticatorData.buffer,authenticatorData.byteOffset+33,4).getUint32(0,false);
+ return {flags,counter,userPresent:(flags&1)!==0,userVerified:(flags&4)!==0,attestedData:(flags&64)!==0};
+}
+function passkeyEcdsaSignatureRaw(signature,size=32){
+ const bytes=signature instanceof Uint8Array?signature:new Uint8Array(signature);
+ if(bytes.length===size*2&&bytes[0]!==0x30)return bytes;
+ if(bytes[0]!==0x30)throw new Error('รูปแบบลายเซ็น Passkey ไม่ถูกต้อง');
+ let offset=1,sequenceLength=bytes[offset++];
+ if(sequenceLength&0x80){const count=sequenceLength&0x7f;if(count<1||count>2||offset+count>bytes.length)throw new Error('ลายเซ็น Passkey ไม่ถูกต้อง');sequenceLength=0;for(let i=0;i<count;i++)sequenceLength=(sequenceLength<<8)|bytes[offset++];}
+ if(bytes[offset++]!==0x02)throw new Error('ลายเซ็น Passkey ไม่ถูกต้อง');
+ const rLength=bytes[offset++],r=bytes.slice(offset,offset+rLength);offset+=rLength;
+ if(bytes[offset++]!==0x02)throw new Error('ลายเซ็น Passkey ไม่ถูกต้อง');
+ const sLength=bytes[offset++],sv=bytes.slice(offset,offset+sLength);
+ const normalize=value=>{let v=value;while(v.length>size&&v[0]===0)v=v.slice(1);if(v.length>size)throw new Error('ลายเซ็น Passkey ไม่ถูกต้อง');const out=new Uint8Array(size);out.set(v,size-v.length);return out;};
+ const out=new Uint8Array(size*2);out.set(normalize(r),0);out.set(normalize(sv),size);return out;
+}
+async function passkeyVerifySignature(coseEncoded,algorithm,signatureEncoded,signedData){
+ const cose=passkeyReadCbor(passkeyFromBase64url(coseEncoded)).value;
+ const kty=passkeyMapGet(cose,1),alg=passkeyMapGet(cose,3);
+ if(alg!==algorithm)throw new Error('อัลกอริทึม Passkey ไม่ตรงกัน');
+ const signature=passkeyFromBase64url(signatureEncoded);
+ if(algorithm===-7&&kty===2&&passkeyMapGet(cose,-1)===1){
+  const x=passkeyMapGet(cose,-2),y=passkeyMapGet(cose,-3);
+  if(!(x instanceof Uint8Array)||!(y instanceof Uint8Array)||x.length!==32||y.length!==32)throw new Error('กุญแจ Passkey ไม่ถูกต้อง');
+  const key=await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x:passkeyToBase64url(x),y:passkeyToBase64url(y),ext:true},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  return crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,passkeyEcdsaSignatureRaw(signature,32),signedData);
+ }
+ if(algorithm===-257&&kty===3){
+  const n=passkeyMapGet(cose,-1),e=passkeyMapGet(cose,-2);
+  if(!(n instanceof Uint8Array)||!(e instanceof Uint8Array))throw new Error('กุญแจ RSA Passkey ไม่ถูกต้อง');
+  const key=await crypto.subtle.importKey('jwk',{kty:'RSA',n:passkeyToBase64url(n),e:passkeyToBase64url(e),alg:'RS256',ext:true},{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  return crypto.subtle.verify({name:'RSASSA-PKCS1-v1_5'},key,signature,signedData);
+ }
+ if(algorithm===-8&&kty===1&&passkeyMapGet(cose,-1)===6){
+  const x=passkeyMapGet(cose,-2);if(!(x instanceof Uint8Array)||x.length!==32)throw new Error('กุญแจ Ed25519 Passkey ไม่ถูกต้อง');
+  const key=await crypto.subtle.importKey('raw',x,{name:'Ed25519'},false,['verify']);
+  return crypto.subtle.verify({name:'Ed25519'},key,signature,signedData);
+ }
+ throw new Error('ไม่รองรับอัลกอริทึมของ Passkey นี้');
+}
+async function passkeyParseAttestation(encoded,rpId){
+ const attestation=passkeyReadCbor(passkeyFromBase64url(encoded)).value;
+ if(!(attestation instanceof Map)||passkeyMapGet(attestation,'fmt')!=='none')throw new Error('อุปกรณ์ส่งข้อมูลลงทะเบียน Passkey ในรูปแบบที่ไม่รองรับ');
+ const authenticatorData=passkeyMapGet(attestation,'authData');
+ if(!(authenticatorData instanceof Uint8Array)||authenticatorData.length<55)throw new Error('ข้อมูล Passkey จากอุปกรณ์ไม่ครบ');
+ if(!await passkeyRpHashMatches(authenticatorData,rpId))throw new Error('โดเมนของ Passkey ไม่ตรงกับเว็บไซต์นี้');
+ const flags=passkeyReadAuthenticatorFlags(authenticatorData);
+ if(!flags.userPresent||!flags.userVerified||!flags.attestedData)throw new Error('อุปกรณ์ไม่ได้ยืนยันตัวตนเพื่อสร้าง Passkey');
+ let offset=37+16;
+ const idLength=(authenticatorData[offset]<<8)|authenticatorData[offset+1];offset+=2;
+ if(!idLength||offset+idLength>=authenticatorData.length)throw new Error('Credential ID ของ Passkey ไม่ถูกต้อง');
+ const credentialId=authenticatorData.slice(offset,offset+idLength);offset+=idLength;
+ const keyStart=offset,keyResult=passkeyReadCbor(authenticatorData,keyStart);
+ if(!(keyResult.value instanceof Map))throw new Error('ไม่พบกุญแจสาธารณะของ Passkey');
+ const algorithm=passkeyMapGet(keyResult.value,3);
+ if(![-7,-257,-8].includes(algorithm))throw new Error('อัลกอริทึม Passkey ไม่รองรับ');
+ return {credentialId:passkeyToBase64url(credentialId),publicKey:passkeyToBase64url(authenticatorData.slice(keyStart,keyResult.offset)),algorithm,signCount:flags.counter};
+}
+
 function securityBase32Encode(bytes){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits=0,value=0,out='';for(const byte of bytes){value=(value<<8)|byte;bits+=8;while(bits>=5){out+=alphabet[(value>>>(bits-5))&31];bits-=5}}if(bits>0)out+=alphabet[(value<<(5-bits))&31];return out}
 function securityBase32Decode(value){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',text=String(value||'').toUpperCase().replace(/=+$/,'').replace(/[\s-]/g,'');let bits=0,buffer=0,out=[];for(const char of text){const n=alphabet.indexOf(char);if(n<0)throw new Error('รหัสลับ 2FA ไม่ถูกต้อง');buffer=(buffer<<5)|n;bits+=5;if(bits>=8){bits-=8;out.push((buffer>>bits)&255);buffer&=(1<<bits)-1}}return new Uint8Array(out)}
 async function securityTotpCode(secret,counter){const key=await crypto.subtle.importKey('raw',securityBase32Decode(secret),{name:'HMAC',hash:'SHA-1'},false,['sign']);const msg=new Uint8Array(8),view=new DataView(msg.buffer),n=BigInt(counter);view.setUint32(0,Number((n>>32n)&0xffffffffn),false);view.setUint32(4,Number(n&0xffffffffn),false);const mac=new Uint8Array(await crypto.subtle.sign('HMAC',key,msg)),offset=mac[mac.length-1]&15;const value=((mac[offset]&127)<<24)|(mac[offset+1]<<16)|(mac[offset+2]<<8)|mac[offset+3];return String(value%1000000).padStart(6,'0')}
