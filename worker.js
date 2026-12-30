@@ -1432,7 +1432,7 @@ bindLoginPasswordToggle(document.getElementById('login'));
 })();
 </script><script>
 window.__ssLoginSubmit = async function(event){
- if(event){event.preventDefault();event.stopImmediatePropagation();}
+ if(event){event.preventDefault();event.stopImmediatePropagation();event.returnValue=false;}
  const form=document.getElementById('login');
  if(!form)return false;
  const button=form.querySelector('button[type="submit"]'),username=String(form.elements.namedItem('username')?.value||'').trim(),password=String(form.elements.namedItem('password')?.value||''),remember=!!form.elements.namedItem('remember')?.checked;
@@ -1555,7 +1555,7 @@ async function userReleaseHtml(env,user){
 }
 function withLoginCompatibility(baseHtml){
  const passkeyMarkup='<button type="button" class="primary" id="passkeyLoginButton" style="max-width:100%;margin:2px 0 12px;background:#fff;color:var(--wine);border:1px solid var(--wine);box-shadow:none"><i class="fa-solid fa-fingerprint"></i> เข้าสู่ระบบด้วยพาสคีย์</button>';
- const normalized=String(baseHtml||'').replace('onsubmit="window.__ssLoginSubmit(event); return false;"','onsubmit="window.__ssLoginSubmit(event); return false;"').replace("onsubmit='window.__ssLoginSubmit(event); return false;'","onsubmit='window.__ssLoginSubmit(event); return false;'").replace('<div id="googleLoginButton"',passkeyMarkup+'<div id="googleLoginButton"');
+ const normalized=String(baseHtml||'').replace('onsubmit="window.__ssLoginSubmit(event); return false;"','onsubmit="event.preventDefault(); window.__ssLoginSubmit(event); return false;"').replace("onsubmit='window.__ssLoginSubmit(event); return false;'","onsubmit='event.preventDefault(); window.__ssLoginSubmit(event); return false;'").replace('<div id="googleLoginButton"',passkeyMarkup+'<div id="googleLoginButton"');
  const script='';
  const passkeyLoginScript=String.raw`<script>(function(){
  const showError=(box,message)=>{if(box){box.textContent=message;box.style.display='block'}else if(window.Swal)Swal.fire({icon:'error',title:'เข้าสู่ระบบด้วย Passkey ไม่สำเร็จ',text:message,confirmButtonColor:'#760d35'})};
