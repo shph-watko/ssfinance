@@ -1010,7 +1010,7 @@ async function renderPasskeySettings(){
   try{
    const options=await api('/security/passkeys/register/options',{method:'POST',body:JSON.stringify({})});
    const decode=value=>{const text=String(value||'').replace(/-/g,'+').replace(/_/g,'/'),raw=atob(text+'='.repeat((4-text.length%4)%4)),bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);return bytes};
-   const encode=value=>{const bytes=new Uint8Array(value);let raw='';for(let i=0;i<bytes.length;i++)raw+=String.fromCharCode(bytes[i]);return btoa(raw).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+   const encode=value=>{const bytes=new Uint8Array(value);let raw='';for(let i=0;i<bytes.length;i++)raw+=String.fromCharCode(bytes[i]);return btoa(raw).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')};
    const publicKey={...options,challenge:decode(options.challenge),user:{...options.user,id:decode(options.user.id)},excludeCredentials:(options.excludeCredentials||[]).map(item=>({...item,id:decode(item.id)}))};
    const credential=await navigator.credentials.create({publicKey});
    if(!credential)throw new Error('ยกเลิกการเพิ่ม Passkey แล้ว');
