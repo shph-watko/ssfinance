@@ -4283,7 +4283,8 @@ const accept=request.headers.get('Accept')||'';
 if(accept.includes('text/html')||url.pathname==='/'){
  const sessionUser=await userFor(request,env),m=await maintenanceConfig(env);
  if(maintenanceIsActive(m)&&!sessionUser?.is_developer)return new Response(maintenancePage(html,m),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}});
- if(sessionUser?.is_developer)return new Response(withReleasePrompt(withLoginCompatibility(html)),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}});
+ // Only the named developer account receives the live Worker HTML. All other signed-in accounts stay on their assigned release snapshots.
+ if(sessionUser?.is_developer&&sessionUser.username==='Ponlabatssk5428')return new Response(withReleasePrompt(withLoginCompatibility(html)),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}});
  if(sessionUser){const assignedHtml=await userReleaseHtml(env,sessionUser);return new Response(withReleasePrompt(withLoginCompatibility(assignedHtml)),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}})}
  return new Response(withReleasePrompt(withLoginCompatibility(html)),{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store, no-cache, must-revalidate','x-content-type-options':'nosniff'}});
 }
