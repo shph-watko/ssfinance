@@ -1555,7 +1555,7 @@ async function userReleaseHtml(env,user){
 }
 function withLoginCompatibility(baseHtml){
  const passkeyMarkup='<button type="button" class="primary" id="passkeyLoginButton" style="max-width:100%;margin:2px 0 12px;background:#fff;color:var(--wine);border:1px solid var(--wine);box-shadow:none"><i class="fa-solid fa-fingerprint"></i> เข้าสู่ระบบด้วยพาสคีย์</button>';
- const normalized=String(baseHtml||'').replace('onsubmit="window.__ssLoginSubmit(event); return false;"','onsubmit="return window.__ssLoginSubmit(event);"').replace("onsubmit='window.__ssLoginSubmit(event); return false;'","onsubmit='return window.__ssLoginSubmit(event);'").replace('<div id="googleLoginButton"',passkeyMarkup+'<div id="googleLoginButton"');
+ const normalized=String(baseHtml||'').replace('onsubmit="window.__ssLoginSubmit(event); return false;"','onsubmit="window.__ssLoginSubmit(event); return false;"').replace("onsubmit='window.__ssLoginSubmit(event); return false;'","onsubmit='window.__ssLoginSubmit(event); return false;'").replace('<div id="googleLoginButton"',passkeyMarkup+'<div id="googleLoginButton"');
  const script='';
  const passkeyLoginScript=String.raw`<script>(function(){
  const showError=(box,message)=>{if(box){box.textContent=message;box.style.display='block'}else if(window.Swal)Swal.fire({icon:'error',title:'เข้าสู่ระบบด้วย Passkey ไม่สำเร็จ',text:message,confirmButtonColor:'#760d35'})};
