@@ -2820,8 +2820,99 @@ if(url.pathname==='/api/login/2fa'&&request.method==='POST'){
  if(!user)return json({message:'บัญชีผู้ใช้นี้ไม่สามารถใช้งานได้'},401);
  return await createLoginSessionResponse(env,user,Number(challenge.remember)===1);
 }
+
+if(url.pathname==='/api/passkeys/auth/options'&&request.method==='POST'){
+ try{
+  const context=await passkeyRequestContext(request),available=await env.DB.prepare("SELECT COUNT(*) AS total FROM passkey_credentials WHERE rp_id=?").bind(context.rpId).first();
+  if(!Number(available?.total||0))return json({message:'ยังไม่มี Passkey สำหรับเว็บไซต์นี้ กรุณาเพิ่ม Passkey หลังเข้าสู่ระบบก่อน'},404);
+  const challenge=passkeyToBase64url(crypto.getRandomValues(new Uint8Array(32))),expires=Math.floor(Date.now()/1000)+180;
+  await env.DB.prepare('DELETE FROM passkey_challenges WHERE expires_at<=?').bind(Math.floor(Date.now()/1000)).run();
+  await env.DB.prepare('INSERT INTO passkey_challenges(challenge,user_id,purpose,rp_id,origin,expires_at) VALUES(?,NULL,?,?,?,?)').bind(challenge,'authentication',context.rpId,context.origin,expires).run();
+  return json({challenge,rpId:context.rpId,timeout:60000,userVerification:'required'});
+ }catch(error){return json({message:error.message||'ไม่สามารถเริ่มยืนยัน Passkey ได้'},400)}
+}
+if(url.pathname==='/api/passkeys/auth/verify'&&request.method==='POST'){
+ let challengeRow=null;
+ try{
+  const value=await request.json().catch(()=>({})),context=await passkeyRequestContext(request),credentialId=String(value.id||''),rawId=String(value.rawId||'');
+  if(!credentialId||credentialId!==rawId) return json({message:'ข้อมูล Passkey ไม่ถูกต้อง กรุณาลองอีกครั้ง'},400);
+  challengeRow=await env.DB.prepare("SELECT * FROM passkey_challenges WHERE challenge=? AND purpose='authentication'").bind(String(value.challenge||'')).first();
+  if(!challengeRow||Number(challengeRow.expires_at)<=Math.floor(Date.now()/1000))return json({message:'คำขอยืนยัน Passkey หมดอายุแล้ว กรุณาลองอีกครั้ง'},401);
+  await env.DB.prepare('DELETE FROM passkey_challenges WHERE challenge=?').bind(challengeRow.challenge).run();
+  if(challengeRow.rp_id!==context.rpId||challengeRow.origin!==context.origin)return json({message:'คำขอยืนยัน Passkey มาจากเว็บไซต์ที่ไม่ตรงกัน'},401);
+  const row=await env.DB.prepare('SELECT p.*,u.id AS account_id,u.username,u.display_name,u.role,u.active FROM passkey_credentials p JOIN users u ON u.id=p.user_id WHERE p.credential_id=? AND p.rp_id=? AND u.active=1').bind(credentialId,context.rpId).first();
+  if(!row)return json({message:'ไม่พบ Passkey นี้ หรือบัญชีถูกปิดใช้งานแล้ว'},401);
+  const response=value.response||{};
+  const clientBytes=passkeyFromBase64url(response.clientDataJSON),client=passkeyClientData(response.clientDataJSON,'webauthn.get',challengeRow.challenge,context.origin);
+  const authenticatorData=passkeyFromBase64url(response.authenticatorData),signature=response.signature;
+  if(!await passkeyRpHashMatches(authenticatorData,context.rpId))return json({message:'Passkey นี้ไม่ได้ลงทะเบียนกับเว็บไซต์นี้'},401);
+  const flags=passkeyReadAuthenticatorFlags(authenticatorData);
+  if(!flags.userPresent||!flags.userVerified)return json({message:'กรุณายืนยันตัวตนบนอุปกรณ์ด้วยลายนิ้วมือ ใบหน้า หรือ PIN แล้วลองอีกครั้ง'},401);
+  if(response.userHandle){
+   const userHandle=new TextDecoder().decode(passkeyFromBase64url(response.userHandle));
+   if(userHandle!==row.user_id)return json({message:'ข้อมูลผู้ใช้ของ Passkey ไม่ตรงกัน'},401);
+  }
+  if(Number(row.sign_count)>0&&flags.counter<=Number(row.sign_count))return json({message:'ตรวจพบตัวนับความปลอดภัยของ Passkey ไม่ถูกต้อง กรุณาใช้วิธีเข้าสู่ระบบอื่นและตรวจสอบ Passkey นี้'},401);
+  const signedData=new Uint8Array(authenticatorData.length+clientBytes.length);signedData.set(authenticatorData,0);signedData.set(clientBytes,authenticatorData.length);
+  if(!await passkeyVerifySignature(row.public_key,Number(row.algorithm),signature,signedData))return json({message:'การยืนยัน Passkey ไม่สำเร็จ กรุณาลองอีกครั้ง'},401);
+  await env.DB.prepare('UPDATE passkey_credentials SET sign_count=?,last_used_at=CURRENT_TIMESTAMP WHERE id=?').bind(Math.max(flags.counter,Number(row.sign_count)||0),row.id).run();
+  const remember=!!value.remember,user={id:row.user_id,username:row.username,display_name:row.display_name,role:row.role,active:row.active};
+  return await createLoginSessionResponse(env,user,remember);
+ }catch(error){
+  console.error('SSFinance Passkey login verification failed',{name:error?.name||'Error',message:String(error?.message||error).slice(0,180)});
+  return json({message:'ไม่สามารถตรวจสอบ Passkey ได้ กรุณาลองอีกครั้งหรือเข้าสู่ระบบด้วยวิธีอื่น'},401);
+ }
+}
 if(url.pathname==='/api/logout'&&request.method==='POST'){const u=await userFor(request,env);const c=request.headers.get('Cookie')||'';const t=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(t)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await digest(t)).run();return new Response('{}',{headers:{'content-type':'application/json','set-cookie':COOKIE+'=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0'}})}
 const u=await userFor(request,env);if(!u)return json({message:'กรุณาเข้าสู่ระบบใหม่อีกครั้ง'},401);
+
+if(url.pathname==='/api/security/passkeys'&&request.method==='GET'){
+ const rows=await env.DB.prepare('SELECT id,device_name,transports,rp_id,created_at,last_used_at FROM passkey_credentials WHERE user_id=? ORDER BY created_at DESC').bind(u.id).all();
+ return json({items:(rows.results||[]).map(row=>({...row,transports:JSON.parse(row.transports||'[]')}))});
+}
+if(url.pathname==='/api/security/passkeys/register/options'&&request.method==='POST'){
+ try{
+  const context=await passkeyRequestContext(request),count=await env.DB.prepare('SELECT COUNT(*) AS total FROM passkey_credentials WHERE user_id=?').bind(u.id).first();
+  if(Number(count?.total||0)>=10)return json({message:'บัญชีนี้มี Passkey ครบ 10 รายการแล้ว กรุณาลบรายการที่ไม่ใช้ก่อนเพิ่มใหม่'},409);
+  const existing=await env.DB.prepare('SELECT credential_id,transports FROM passkey_credentials WHERE user_id=? AND rp_id=?').bind(u.id,context.rpId).all();
+  const challenge=passkeyToBase64url(crypto.getRandomValues(new Uint8Array(32))),expires=Math.floor(Date.now()/1000)+180;
+  await env.DB.prepare('DELETE FROM passkey_challenges WHERE expires_at<=?').bind(Math.floor(Date.now()/1000)).run();
+  await env.DB.prepare('INSERT INTO passkey_challenges(challenge,user_id,purpose,rp_id,origin,expires_at) VALUES(?,?,?,?,?,?)').bind(challenge,u.id,'registration',context.rpId,context.origin,expires).run();
+  return json({challenge,rp:{id:context.rpId,name:'SSFinance | ระบบสาขาสังคม'},user:{id:passkeyToBase64url(new TextEncoder().encode(u.id)),name:u.username,displayName:u.display_name||u.username},timeout:60000,attestation:'none',authenticatorSelection:{residentKey:'required',requireResidentKey:true,userVerification:'required'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257},{type:'public-key',alg:-8}],excludeCredentials:(existing.results||[]).map(row=>({type:'public-key',id:row.credential_id,transports:JSON.parse(row.transports||'[]')}))});
+ }catch(error){return json({message:error.message||'ไม่สามารถเตรียมการเพิ่ม Passkey ได้'},400)}
+}
+if(url.pathname==='/api/security/passkeys/register/verify'&&request.method==='POST'){
+ try{
+  const value=await request.json().catch(()=>({})),context=await passkeyRequestContext(request),challenge=String(value.challenge||'');
+  const challengeRow=await env.DB.prepare("SELECT * FROM passkey_challenges WHERE challenge=? AND purpose='registration' AND user_id=?").bind(challenge,u.id).first();
+  if(!challengeRow||Number(challengeRow.expires_at)<=Math.floor(Date.now()/1000))return json({message:'คำขอเพิ่ม Passkey หมดอายุแล้ว กรุณากด + Passkey อีกครั้ง'},401);
+  await env.DB.prepare('DELETE FROM passkey_challenges WHERE challenge=?').bind(challenge).run();
+  if(challengeRow.rp_id!==context.rpId||challengeRow.origin!==context.origin)return json({message:'คำขอเพิ่ม Passkey มาจากเว็บไซต์ที่ไม่ตรงกัน'},401);
+  const response=value.response||{};
+  const clientBytes=passkeyFromBase64url(response.clientDataJSON);
+  passkeyClientData(response.clientDataJSON,'webauthn.create',challenge,context.origin);
+  const parsed=await passkeyParseAttestation(response.attestationObject,context.rpId);
+  const credentialRaw=passkeyFromBase64url(String(value.rawId||''));
+  if(passkeyToBase64url(credentialRaw)!==parsed.credentialId||String(value.id||'')!==parsed.credentialId)return json({message:'Credential ID ของ Passkey ไม่ตรงกัน'},400);
+  const name=String(value.deviceName||'Passkey').trim().replace(/[<>\\r\\n]/g,' ').slice(0,50)||'Passkey';
+  const transports=Array.isArray(response.transports)?response.transports.filter(x=>['usb','nfc','ble','internal','hybrid','smart-card'].includes(String(x))).slice(0,6):[];
+  const id=crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO passkey_credentials(id,user_id,credential_id,public_key,algorithm,sign_count,transports,device_name,rp_id) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,u.id,parsed.credentialId,parsed.publicKey,parsed.algorithm,parsed.signCount,JSON.stringify(transports),name,context.rpId).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','passkey',id,JSON.stringify({device_name:name,rp_id:context.rpId})).run();
+  return json({ok:true,id,device_name:name});
+ }catch(error){
+  console.error('SSFinance Passkey registration failed',{user_id:u.id,name:error?.name||'Error',message:String(error?.message||error).slice(0,180)});
+  if(String(error?.message||'').includes('UNIQUE constraint failed'))return json({message:'Passkey นี้ถูกเพิ่มในระบบแล้ว'},409);
+  return json({message:error.message||'ไม่สามารถบันทึก Passkey ได้ กรุณาลองอีกครั้ง'},400);
+ }
+}
+const passkeyDeleteMatch=url.pathname.match(/^\\/api\\/security\\/passkeys\\/([^/]+)$/);
+if(passkeyDeleteMatch&&request.method==='DELETE'){
+ const result=await env.DB.prepare('DELETE FROM passkey_credentials WHERE id=? AND user_id=?').bind(decodeURIComponent(passkeyDeleteMatch[1]),u.id).run();
+ if(Number(result.meta?.changes||0)!==1)return json({message:'ไม่พบ Passkey นี้ หรือรายการถูกลบไปแล้ว'},404);
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'delete','passkey',decodeURIComponent(passkeyDeleteMatch[1]),'{}').run();
+ return json({ok:true});
+}
 
 if(url.pathname==='/api/security/2fa/status'&&request.method==='GET'){
  await env.DB.prepare('INSERT OR IGNORE INTO user_security_settings(user_id) VALUES(?)').bind(u.id).run();
