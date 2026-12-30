@@ -20,5 +20,4 @@ bucket_name = "ssfinance-files"
 crons = ["* * * * *"]
 
 [vars]
-GOOGLE_CHAT_OAUTH_CLIENT_ID = "1071937709481-cgahltei9qdkahk6sodbomrlqk0rfabb.apps.googleusercontent.com"
-GOOGLE_CHAT_SPACE_NAME = "spaces/AAQA0yyvZgc"
+GOOGLE_OAUTH_CLIENT_ID = "1071937709481-cgahltei9qdkahk6sodbomrlqk0rfabb.apps.googleusercontent.com"
