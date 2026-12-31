@@ -3022,6 +3022,49 @@ if(url.pathname==='/api/discord/channels'&&request.method==='GET'){
   return json({channels,guild_id:String(env.DISCORD_GUILD_ID||''),...(report_panel?{report_panel}:{})});
  }catch(error){return json({message:error.message||'ไม่สามารถโหลดห้อง Discord ได้'},503)}
 }
+if(url.pathname==='/api/discord/payment/intent'&&request.method==='GET'){
+ const rawToken=String(url.searchParams.get('token')||''),reference=String(url.searchParams.get('ref')||'');
+ const tokenHash=reference|| (rawToken?await digest(rawToken):'');
+ if(!/^[a-f0-9]{64}$/i.test(tokenHash))return json({message:'ลิงก์ชำระเงินไม่ถูกต้อง กรุณากลับไปกดปุ่มชำระเงินใน Discord อีกครั้ง'},400);
+ const intent=await env.DB.prepare('SELECT token_hash,discord_user_id,status,expires_at,user_id FROM discord_payment_intents WHERE token_hash=?').bind(tokenHash).first();
+ if(!intent)return json({message:'ไม่พบคำขอชำระเงิน กรุณาเริ่มรายการใหม่จาก Discord'},404);
+ if(intent.user_id&&intent.user_id!==u.id)return json({message:'คำขอชำระเงินนี้ถูกเปิดด้วยบัญชี SSFinance อื่นแล้ว กรุณาเริ่มรายการใหม่จาก Discord'},403);
+ if(intent.status!=='open')return json({message:intent.status==='submitted'?'รายการนี้ส่งตรวจสอบแล้ว':'รายการชำระเงินนี้ถูกยกเลิกหรือหมดอายุแล้ว'},409);
+ if(Number(intent.expires_at)<=Math.floor(Date.now()/1000)){
+  await env.DB.prepare("UPDATE discord_payment_intents SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE token_hash=? AND status='open'").bind(tokenHash).run();
+  return json({message:'ลิงก์ชำระเงินหมดอายุแล้ว กรุณากลับไปกดปุ่มชำระเงินใน Discord อีกครั้ง'},410);
+ }
+ await env.DB.prepare('UPDATE discord_payment_intents SET user_id=COALESCE(user_id,?),updated_at=CURRENT_TIMESTAMP WHERE token_hash=? AND status=\'open\' AND (user_id IS NULL OR user_id=?)').bind(u.id,tokenHash,u.id).run();
+ const currentLink=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(u.id).first();
+ const originLink=await env.DB.prepare('SELECT user_id FROM user_discord_accounts WHERE discord_user_id=?').bind(intent.discord_user_id).first();
+ if(!currentLink){
+  return json({ok:true,needs_link:!originLink,mismatch:!!originLink,can_replace:false,payment_ref:tokenHash,origin_linked_elsewhere:!!originLink});
+ }
+ if(String(currentLink.discord_user_id)!==String(intent.discord_user_id)){
+  return json({ok:true,mismatch:true,can_replace:!originLink||originLink.user_id===u.id,payment_ref:tokenHash});
+ }
+ if(originLink&&originLink.user_id!==u.id)return json({ok:true,mismatch:true,can_replace:false,payment_ref:tokenHash,origin_linked_elsewhere:true});
+ const debts=await collectContributionDebts(env,isoBangkokDay(),u.id),person=(debts.people||[])[0],periods=(person?.periods||[]).map(period=>({
+  period_id:period.period_id,title:period.title,week_start:period.week_start,
+  principal_due:period.principal_due,fee_due:period.fee_due,pending:period.pending,
+  total_due:period.total_due,payable:Math.max(0,Number(period.total_due||0)-Number(period.pending||0))
+ })).filter(period=>period.payable>0);
+ const transferAccount=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose FROM bank_accounts a JOIN settings s ON s.value=a.id WHERE s.key='contribution_bank_account_id' AND a.active=1 LIMIT 1").first();
+ return json({ok:true,linked:true,payment_ref:tokenHash,periods,transfer_account:transferAccount||null,display_name:u.display_name||u.username||'สมาชิก',logo_url:'/api/branding/logo'});
+}
+if(url.pathname==='/api/discord/payment/cancel'&&request.method==='POST'){
+ const value=await request.json().catch(()=>({})),tokenHash=String(value.payment_ref||'');
+ if(!/^[a-f0-9]{64}$/i.test(tokenHash))return json({message:'ข้อมูลคำขอยกเลิกไม่ถูกต้อง'},400);
+ const intent=await env.DB.prepare('SELECT token_hash,status,user_id FROM discord_payment_intents WHERE token_hash=?').bind(tokenHash).first();
+ if(!intent)return json({message:'ไม่พบคำขอชำระเงิน'},404);
+ if(intent.user_id!==u.id)return json({message:'ไม่มีสิทธิ์ยกเลิกรายการนี้'},403);
+ if(intent.status==='submitted')return json({message:'รายการนี้ส่งให้ผู้ดูแลตรวจสอบแล้ว ไม่สามารถยกเลิกจากหน้านี้ได้'},409);
+ if(intent.status!=='open')return json({ok:true,already_cancelled:true});
+ const changed=await env.DB.prepare("UPDATE discord_payment_intents SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE token_hash=? AND user_id=? AND status='open'").bind(tokenHash,u.id).run();
+ if((changed.meta?.changes||0)!==1)return json({message:'รายการนี้เปลี่ยนสถานะแล้ว กรุณาโหลดข้อมูลใหม่'},409);
+ const delivery=await discordDeliverPaymentIntentResult(env,tokenHash,'ทำรายการไม่สำเร็จ ท่านยกเลิกการทำรายการ');
+ return json({ok:true,discord_delivery:delivery.method});
+}
 if(url.pathname==='/api/discord/send'&&request.method==='POST'){
  if(!discordCanManage(u))return json({message:'เฉพาะผู้ดูแลระบบสูงสุดและนักพัฒนาเท่านั้น'},403);
  const value=await request.json().catch(()=>({})),channelId=String(value.channel_id||''),htmlContent=String(value.html||''),buttons=Array.isArray(value.buttons)?value.buttons.slice(0,5):[];
