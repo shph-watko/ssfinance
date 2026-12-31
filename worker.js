@@ -3025,7 +3025,7 @@ async function waitForNotificationResult(promise,timeoutMs){
   ]);
  }finally{if(timer)clearTimeout(timer)}
 }
-async function notifyAllChannels(env,ctx,message,pushMessage){
+async function notifyAllChannels(env,ctx,message,pushMessage,options={}){
  const title=String(message?.title||'แจ้งเตือนจาก SSFinance').slice(0,256);
  const push=pushMessage||{};
  const plain=String(message?.text||'').replace(/\*|_/g,' ').replace(/\n{2,}/g,'\n').trim().replace(/^SSFinance\s*\|[^\n]*\n?/i,'').slice(0,900);
@@ -3074,6 +3074,16 @@ async function notifyAllChannels(env,ctx,message,pushMessage){
    email:{sent:0,failed:1,skipped:0,available:true,errors:[reason]}
   };
  });
+ if(options?.waitForAll===true){
+  const result=await waitForNotificationResult(completion,30000);
+  if(result.done)return result.value;
+  const discordResult=await waitForNotificationResult(discordTask,1000);
+  return {
+   discord:discordResult.done?discordResult.value:{sent:false,pending:true,error:'Discord delivery is still processing'},
+   web_push:{scheduled:true,pending:true,sent:0,failed:0,total:0,expired:0,errors:[]},
+   email:{scheduled:true,pending:true,sent:0,failed:0,skipped:0,available:gmailIsConfigured(env),errors:[]}
+  };
+ }
  let backgroundRegistered=false;
  if(typeof ctx?.waitUntil==='function'){
   try{ctx.waitUntil(completion);backgroundRegistered=true}
@@ -3800,7 +3810,7 @@ if(url.pathname.startsWith('/api/developer/')){
  if(url.pathname==='/api/developer/notifications/test'&&request.method==='POST'){
   const title='ทดสอบช่องทางแจ้งเตือน SSFinance';
   const body='ข้อความนี้เป็นการทดสอบระบบแจ้งเตือนอัตโนมัติจากผู้ดูแลระบบ หากได้รับข้อความนี้แสดงว่าช่องทางดังกล่าวส่งถึงอุปกรณ์หรือกล่องจดหมายที่ลงทะเบียนไว้แล้ว';
-  const delivery=await notifyAllChannels(env,ctx,{mode:'text',discordCategory:'system',title,text:'*SSFinance | ทดสอบระบบ*\n'+body},{title,body,url:'/',tag:'ssfinance-notification-test-'+Date.now()});
+  const delivery=await notifyAllChannels(env,ctx,{mode:'text',discordCategory:'system',title,text:'*SSFinance | ทดสอบระบบ*\n'+body},{title,body,url:'/',tag:'ssfinance-notification-test-'+Date.now()},{waitForAll:true});
   return json({ok:true,test:true,notification_delivery:delivery});
  }
 
