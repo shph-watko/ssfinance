@@ -453,7 +453,29 @@ async function renderContributions(){
  const payForm=firstPayable?'<section class="card"><h3>ส่งหลักฐานการชำระเงินสมทบ</h3><form id="payForm"><label>สัปดาห์ที่ชำระ</label><select class="field" name="period_id" id="contributionPeriodSelect" required>'+payablePeriods.map(p=>'<option value="'+esc(p.id)+'" data-payable-cents="'+p.payable+'" '+(p.id===firstPayable.id?'selected':'')+'>'+esc(p.title)+' — '+esc(p.week_start)+'</option>').join('')+'</select><label>ยอดเงินที่ต้องโอน</label><div id="fixedContributionAmount" style="font-size:clamp(30px,7vw,40px);font-weight:900;color:#b42318;line-height:1.2;padding:14px 0">'+money(firstPayable.payable)+'</div><input type="hidden" name="amount" id="fixedContributionAmountInput" value="'+(firstPayable.payable/100).toFixed(2)+'"><label>แนบสลิปการโอน (JPG, PNG หรือ PDF ไม่เกิน 10 MB)</label><input class="field" type="file" name="proof" accept="image/jpeg,image/png,application/pdf" required><button class="primary" '+(transferAccount?'':'disabled')+'>ส่งหลักฐานให้เหรัญญิกตรวจสอบ</button></form></section>':'<section class="card"><p class="muted">ไม่มีสัปดาห์ที่มียอดเงินรอโอนในขณะนี้ หากมีสลิปที่รอตรวจสอบ ระบบจะกันยอดดังกล่าวไว้เพื่อป้องกันการส่งซ้ำ</p></section>';
  const reminderCard=isReviewer?'<section class="card"><h3>ทวงเงินสมทบสมาชิก</h3><p class="muted">ระบบจะแจ้งเตือนอัตโนมัติทุกวันเวลา 09:00 น. และ 19:00 น. พร้อมยอดเงินต้นและค่าปรับสะสม</p><button type="button" class="action danger" id="remindAllMembers" '+(memberBalances.length?'':'disabled')+'>ทวงสมาชิกที่ยังค้างทั้งหมด ('+memberBalances.length+' คน)</button>'+table(['สมาชิก','เงินต้นค้าง','ค่าปรับสะสม','ยอดค้างรวม','รอตรวจสอบ','ดำเนินการ'],memberBalances.map(person=>'<tr><td>'+esc(person.name)+'</td><td><span class="money-negative">'+money(person.principal_due)+'</span></td><td><span class="money-negative">'+money(person.fee_due)+'</span></td><td><b class="money-negative">'+money(person.total_due)+'</b></td><td>'+money(person.pending||0)+'</td><td><button class="action" type="button" data-remind-member="'+esc(person.user_id)+'">ทวงรายบุคคล</button>'+(isSuperAdmin?' <button class="action danger" type="button" data-member-debt-delete="'+esc(person.user_id)+'">ลบยอดค้าง</button>':'')+'</td></tr>'))+'</section>':'';
  page('เงินสมทบสาขา','กำหนดชำระทุกวันพุธ เริ่มคิดค่าปรับวันพฤหัสบดี วันละ 5 บาทจนกว่าเหรัญญิกจะยืนยันครบ',createForm+bankAccountSettingsCard+(!isReviewer?transferInfo+payForm:'')+reminderCard+'<section class="card"><h3>ยอดเงินสมทบรายสัปดาห์</h3>'+table(['สัปดาห์','วันที่เริ่ม','ครบกำหนด','ยอดที่กำหนด','ชำระแล้ว','เงินต้นค้าง','ค่าปรับค้าง','รอตรวจสอบ','ยอดรวมที่ต้องจ่าย','สถานะค่าปรับ',...(isSuperAdmin?['จัดการ']:[])],pRows)+'</section><section class="card"><h3>'+(isReviewer?'ประวัติการส่งเงินสมทบของสมาชิก':'ประวัติการส่งเงินสมทบของฉัน')+'</h3><p class="muted">จัดกลุ่มตามเดือน และแบ่งเป็นสัปดาห์ที่ 1–5 ภายในแต่ละเดือน</p>'+monthHistoryHtml+'</section>');
- const pf=document.getElementById('periodForm');if(pf)pf.onsubmit=async e=>{e.preventDefault();try{await api('/contributions',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(pf)))});notify('สร้างรอบเงินสมทบเรียบร้อยแล้ว');renderContributions()}catch(err){notify(err.message||'ไม่สามารถสร้างรอบเงินสมทบได้','error')}};
+ const pf=document.getElementById('periodForm');if(pf){
+ let submitting=false;
+ pf.onsubmit=async e=>{
+  e.preventDefault();
+  if(submitting)return;
+  submitting=true;
+  const button=pf.querySelector('button[type="submit"],button:not([type])'),buttonLabel=button?.textContent||'สร้างรอบเงินสมทบ';
+  if(button){button.disabled=true;button.textContent='กำลังสร้างรอบเงินสมทบ...'}
+  try{
+   const result=await api('/contributions',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(pf)))});
+   notify(result.already_created?'รอบเงินสมทบนี้ถูกบันทึกไว้แล้ว ระบบไม่ได้สร้างซ้ำ':'สร้างรอบเงินสมทบเรียบร้อยแล้ว');
+   await renderContributions();
+  }catch(err){
+   notify(err.message||'ไม่สามารถสร้างรอบเงินสมทบได้','error');
+   if(String(err.message||'').includes('API /contributions (409)')){
+    try{await renderContributions()}catch(_){}
+   }
+  }finally{
+   submitting=false;
+   if(button?.isConnected){button.disabled=false;button.textContent=buttonLabel}
+  }
+ };
+}
  const bankForm=document.getElementById('contributionBankForm');if(bankForm)bankForm.onsubmit=async e=>{e.preventDefault();const button=bankForm.querySelector('button');button.disabled=true;try{await api('/contributions/bank-account',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(bankForm)))});notify('บันทึกบัญชีรับโอนเงินสมทบแล้ว');renderContributions()}catch(error){notify(error.message||'ไม่สามารถกำหนดบัญชีรับโอนได้','error')}finally{button.disabled=false}};
  const fixedSelect=document.getElementById('contributionPeriodSelect'),fixedAmount=document.getElementById('fixedContributionAmount'),fixedInput=document.getElementById('fixedContributionAmountInput');if(fixedSelect&&fixedAmount&&fixedInput){const refreshAmount=()=>{const option=fixedSelect.options[fixedSelect.selectedIndex],cents=Number(option?.dataset.payableCents||0);fixedAmount.textContent=money(cents);fixedInput.value=(cents/100).toFixed(2)};fixedSelect.onchange=refreshAmount;refreshAmount()}
  const copyAccountButton=document.getElementById('copyContributionAccount');
@@ -3990,15 +4012,23 @@ if(url.pathname==='/api/contributions'&&request.method==='GET'){
 }
 if(url.pathname==='/api/contributions'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์กำหนดรอบเงินสมทบ'},403);
- const v=await request.json(),amount=Math.round(Number(v.amount)*100),weekStart=String(v.week_start||''),dueAt=String(v.due_at||''),expectedDue=isoAddDays(weekStart,2);
- if(!v.title||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueAt)||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลรอบเงินสมทบและยอดเงิน'},400);
+ const v=await request.json(),title=String(v.title||'').trim(),amount=Math.round(Number(v.amount)*100),weekStart=String(v.week_start||''),dueAt=String(v.due_at||''),expectedDue=isoAddDays(weekStart,2);
+ if(!title||!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dueAt)||!Number.isSafeInteger(amount)||amount<=0)return json({message:'กรุณาตรวจสอบข้อมูลรอบเงินสมทบและยอดเงิน'},400);
  if(new Date(weekStart+'T00:00:00Z').getUTCDay()!==1||dueAt.slice(0,10)!==expectedDue)return json({message:'รอบเงินสมทบต้องเริ่มวันจันทร์และครบกำหนดวันพุธของสัปดาห์เดียวกัน'},400);
- const duplicate=await env.DB.prepare('SELECT id FROM contribution_periods WHERE week_start=?').bind(weekStart).first();if(duplicate)return json({message:'มีรอบเงินสมทบสำหรับสัปดาห์นี้แล้ว'},409);
+ const sameRequest=(period)=>!!period&&period.title===title&&period.due_at===dueAt&&Number(period.amount)===amount&&period.created_by===u.id;
+ const duplicate=await env.DB.prepare('SELECT id,title,due_at,amount,created_by FROM contribution_periods WHERE week_start=?').bind(weekStart).first();
+ if(duplicate)return sameRequest(duplicate)?json({ok:true,id:duplicate.id,already_created:true}):json({message:'มีรอบเงินสมทบสำหรับสัปดาห์นี้แล้ว'},409);
  const fee=await env.DB.prepare("SELECT value FROM settings WHERE key='late_fee_per_day'").first(),late=Math.round(Number(fee?.value??5)*100),id=crypto.randomUUID();
- await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.title).trim(),weekStart,dueAt,amount,late,u.id).run();
+ try{
+  await env.DB.prepare('INSERT INTO contribution_periods(id,title,week_start,due_at,amount,late_fee_per_day,created_by) VALUES(?,?,?,?,?,?,?)').bind(id,title,weekStart,dueAt,amount,late,u.id).run();
+ }catch(insertError){
+  const raced=await env.DB.prepare('SELECT id,title,due_at,amount,created_by FROM contribution_periods WHERE week_start=?').bind(weekStart).first();
+  if(sameRequest(raced))return json({ok:true,id:raced.id,already_created:true});
+  throw insertError;
+ }
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
- notifyAllChannels(env,ctx,{mode:'text',discordCategory:'finance',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+String(v.title).trim()+' แล้ว\nกำหนดชำระ: '+dueAt+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+String(v.title).trim()+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?view=contributions',tag:'ssfinance-contribution-'+String(v.title).trim()});
- return json({ok:true,id});
+ notifyAllChannels(env,ctx,{mode:'text',discordCategory:'finance',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\\nเปิดรอบเงินสมทบ '+title+' แล้ว\\nกำหนดชำระ: '+dueAt+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+title+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?view=contributions',tag:'ssfinance-contribution-'+title});
+ return json({ok:true,id,already_created:false});
 }
 if(url.pathname==='/api/contributions/member-debt'&&request.method==='DELETE'){
  if(u.role!=='super_admin')return json({message:'เฉพาะผู้ดูแลระบบสูงสุดเท่านั้นที่ลบยอดค้างสมาชิกได้'},403);
