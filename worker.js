@@ -2372,12 +2372,20 @@ async function discordInteractionResponse(request,env,ctx){
   const modalId=String(interaction.data?.custom_id||''),deferred=respond({type:5,data:{flags:64}});
   if(modalId==='ssfinance:report:submit'){
    const task=(async()=>{try{const record=await discordCreateReport(env,interaction);await discordUpdateInteractionOriginal(interaction,'ส่งรายงานเรียบร้อยแล้ว รหัสรายงานของคุณคือ '+record.code+' เจ้าหน้าที่จะตอบกลับผ่าน Discord DM');}catch(error){console.error('Discord report submit failed',{message:error?.message});await discordUpdateInteractionOriginal(interaction,'ไม่สามารถส่งรายงานได้: '+String(error?.message||'เกิดข้อผิดพลาด').slice(0,1400));}})();
-   if(ctx?.waitUntil)ctx.waitUntil(task);else await task;return deferred;
+   if(typeof ctx?.waitUntil==='function'){
+    try{ctx.waitUntil(task)}
+    catch(scheduleError){console.error('Discord report background scheduling failed; running inline',{modalId,message:scheduleError?.message||String(scheduleError)});await task}
+   }else await task;
+   return deferred;
   }
   const replyMatch=modalId.match(/^ssfinance:reply:submit:([0-9a-f-]{36})$/i);
   if(replyMatch){
    const task=(async()=>{try{const code=await discordSendReportReply(env,interaction,replyMatch[1]);await discordUpdateInteractionOriginal(interaction,'ส่งคำตอบของรายงาน '+code+' ไปยังผู้รายงานแล้ว');}catch(error){console.error('Discord report reply failed',{report_id:replyMatch[1],message:error?.message});await discordUpdateInteractionOriginal(interaction,'ไม่สามารถส่ง DM ได้: '+String(error?.message||'เกิดข้อผิดพลาด').slice(0,1400));}})();
-   if(ctx?.waitUntil)ctx.waitUntil(task);else await task;return deferred;
+   if(typeof ctx?.waitUntil==='function'){
+    try{ctx.waitUntil(task)}
+    catch(scheduleError){console.error('Discord report background scheduling failed; running inline',{modalId,message:scheduleError?.message||String(scheduleError)});await task}
+   }else await task;
+   return deferred;
   }
  }
  return respond({type:4,data:{content:'ไม่รองรับ Interaction ประเภทนี้',flags:64}});
@@ -2824,18 +2832,39 @@ async function sendWebPushToAll(env,payload,targetRoles=null){
  return {sent,failed,total:subscriptions.length,expired:results.filter(x=>x.expired).length};
 }
 function notifyWebPush(env,ctx,payload){
- const task=sendWebPushToAll(env,payload).catch(error=>{console.error('Web Push notification failed',{message:error?.message});return {sent:0,failed:0,error:true}});
- if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
+ let task;
+ try{
+  task=Promise.resolve(sendWebPushToAll(env,payload)).catch(error=>{console.error('Web Push notification failed',{message:error?.message});return {sent:0,failed:0,error:true}});
+ }catch(error){
+  console.error('Web Push notification setup failed',{message:error?.message||String(error)});
+  return {sent:0,failed:1,error:true};
+ }
+ if(typeof ctx?.waitUntil==='function'){
+  try{ctx.waitUntil(task)}
+  catch(error){console.error('Web Push background task registration failed',{message:error?.message||String(error)})}
+  return {scheduled:true};
+ }
+ return task;
 }
 function notifyAllChannels(env,ctx,message,pushMessage){
- const push=pushMessage||{};
- const plain=String(message?.text||'').replace(/\*|_/g,' ').replace(/\n{2,}/g,'\n').trim().replace(/^SSFinance\s*\|[^\n]*\n?/i,'').slice(0,900);
- const pushTask=sendWebPushToAll(env,{title:String(push.title||message?.title||'ประกาศจาก SSFinance'),body:String(push.body||plain||message?.subtitle||'มีประกาศใหม่จาก SSFinance'),url:String(push.url||'/'),tag:String(push.tag||'ssfinance-'+String(message?.title||'notice').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,'-').slice(0,50)),...(push.image?{image:push.image}:{})}).catch(error=>{console.error('Web Push notification failed',{title:message?.title,message:error?.message});return {sent:0,failed:1,error:true}});
- const emailBody=String(message?.text||[message?.title||'แจ้งเตือนระบบ',...(message?.fields||[]).map(field=>field.label+': '+field.value)].join('\n'));
- const emailTask=sendEmailToAllActiveUsers(env,String(message?.title||'แจ้งเตือนจาก SSFinance'),emailBody).catch(error=>{console.error('Email broadcast failed',{title:message?.title,message:error?.message});return {sent:0,failed:1}});
- const discordTask=sendDiscordAutomaticNotification(env,message).catch(error=>{console.error('Discord automatic notification failed',{title:message?.title,message:error?.message});return {sent:0,failed:1}});
- const task=Promise.all([pushTask,emailTask,discordTask]);
- if(ctx?.waitUntil)ctx.waitUntil(task);else return task;
+ try{
+  const push=pushMessage||{};
+  const plain=String(message?.text||'').replace(/\*|_/g,' ').replace(/\n{2,}/g,'\n').trim().replace(/^SSFinance\s*\|[^\n]*\n?/i,'').slice(0,900);
+  const pushTask=sendWebPushToAll(env,{title:String(push.title||message?.title||'ประกาศจาก SSFinance'),body:String(push.body||plain||message?.subtitle||'มีประกาศใหม่จาก SSFinance'),url:String(push.url||'/'),tag:String(push.tag||'ssfinance-'+String(message?.title||'notice').toLowerCase().replace(/[^a-z0-9ก-๙]+/g,'-').slice(0,50)),...(push.image?{image:push.image}:{})}).catch(error=>{console.error('Web Push notification failed',{title:message?.title,message:error?.message});return {sent:0,failed:1,error:true}});
+  const emailBody=String(message?.text||[message?.title||'แจ้งเตือนระบบ',...(message?.fields||[]).map(field=>field.label+': '+field.value)].join('\n'));
+  const emailTask=sendEmailToAllActiveUsers(env,String(message?.title||'แจ้งเตือนจาก SSFinance'),emailBody).catch(error=>{console.error('Email broadcast failed',{title:message?.title,message:error?.message});return {sent:0,failed:1}});
+  const discordTask=sendDiscordAutomaticNotification(env,message).catch(error=>{console.error('Discord automatic notification failed',{title:message?.title,message:error?.message});return {sent:0,failed:1}});
+  const task=Promise.all([pushTask,emailTask,discordTask]);
+  if(typeof ctx?.waitUntil==='function'){
+   try{ctx.waitUntil(task)}
+   catch(error){console.error('Notification background task registration failed',{title:message?.title||null,message:error?.message||String(error)})}
+   return {scheduled:true};
+  }
+  return task;
+ }catch(error){
+  console.error('Notification setup failed; saved operation remains successful',{title:message?.title||null,message:error?.message||String(error)});
+  return {scheduled:false,failed:1,error:true};
+ }
 }
 async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=null){
  const [usersResult,periodsResult,paymentsResult]=await Promise.all([
@@ -3590,7 +3619,12 @@ if(url.pathname==='/api/financial-years/publish'&&request.method==='POST'){
  const jobId=crypto.randomUUID(),lock=await env.DB.prepare("UPDATE settings SET value=? WHERE key='year_switch_lock' AND value=''").bind(jobId).run();
  if(!(lock.meta?.changes||0))return json({message:'มีการเปลี่ยนปีการเงินกำลังดำเนินการอยู่'},409);
  try{await env.DB.prepare("INSERT INTO financial_year_jobs(id,source_year,target_year,job_type,status,phase,progress,message,actor_id) VALUES(?,?,?,'publish','queued','queued',0,'กำลังเตรียมการเผยแพร่',?)").bind(jobId,source,target,u.id).run()}catch(error){await putYearSetting(env,'year_switch_lock','');throw error}
- ctx.waitUntil(runYearSwitch(env,jobId,u.id,target));return json({ok:true,job_id:jobId,source_year:source,target_year:target});
+ const yearSwitchTask=runYearSwitch(env,jobId,u.id,target);
+ if(typeof ctx?.waitUntil==='function'){
+  try{ctx.waitUntil(yearSwitchTask)}
+  catch(scheduleError){console.error('Financial year background scheduling failed; running job inline',{jobId,message:scheduleError?.message||String(scheduleError)});await yearSwitchTask}
+ }else await yearSwitchTask;
+ return json({ok:true,job_id:jobId,source_year:source,target_year:target});
 }
 const yearJobMatch=url.pathname.match(/^\/api\/financial-years\/jobs\/([a-f0-9-]+)$/i);
 if(yearJobMatch&&request.method==='GET'){if(u.role!=='super_admin')return json({message:'ไม่มีสิทธิ์ตรวจสอบงานปีการเงิน'},403);const job=await env.DB.prepare('SELECT id,source_year,target_year,job_type,status,phase,progress,message,created_at,updated_at,error FROM financial_year_jobs WHERE id=?').bind(yearJobMatch[1]).first();return job?json({job}):json({message:'ไม่พบงานที่ร้องขอ'},404)}
