@@ -68,7 +68,7 @@ let html = `<!doctype html>
  #pageContent .status-grid{grid-template-columns:minmax(0,1fr)}
  #pageContent>div:first-child h2{font-size:22px}
 }
-</style></head><body><div id="app"><section class="login"><div class="brand"><div class="brandmark" data-logo-scope="login"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo?v=${Date.now()}" alt="โลโก้สาขา" onload="this.style.display=\'block\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'none\'" onerror="this.style.display=\'none\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'block\'"></div><h1>ระบบสาขาสังคม</h1><p>ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา</p></div><form method="post" action="/api/login" class="login-card" id="login" data-inline-login="1"><h2><i class="fa-solid fa-user-lock"></i> เข้าสู่ระบบ</h2><p class="sub">กรุณากรอกชื่อผู้ใช้และรหัสผ่านเพื่อเข้าสู่ระบบ</p><p id="loginError" role="alert" aria-live="polite" style="display:none;color:#b42318;text-align:center;margin:0 0 12px;font-weight:600"></p><label class="field"><i class="fa-regular fa-user"></i><input name="username" placeholder="ชื่อผู้ใช้" autocomplete="username" required></label><label class="field password-field"><i class="fa-solid fa-lock"></i><input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required><button class="password-toggle" type="button" aria-label="แสดงรหัสผ่าน" title="แสดง/ซ่อนรหัสผ่าน"><i class="fa-solid fa-eye" aria-hidden="true"></i></button></label><label class="remember"><input type="checkbox" id="remember" name="remember" value="1"> จดจำการเข้าสู่ระบบ</label><button class="primary" type="submit"><i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ</button><div style="display:flex;align-items:center;gap:12px;margin:20px 0 14px;color:var(--muted);font-size:13px"><span style="height:1px;background:var(--line);flex:1"></span><span>หรือ</span><span style="height:1px;background:var(--line);flex:1"></span></div><div id="googleLoginButton" style="display:flex;justify-content:center;min-height:44px;width:100%"></div><a href="/api/discord/oauth/start?mode=login" class="discord-login-button"><i class="fa-brands fa-discord"></i> ลงชื่อเข้าใช้ด้วย Discord</a><small id="googleLoginHint" class="muted" style="display:block;text-align:center;margin-top:8px;line-height:1.5"></small></form></section></div>
+</style></head><body><div id="app"><section class="login"><div class="brand"><div class="brandmark" data-logo-scope="login"><i class="fa-solid fa-book-open" data-logo-fallback></i><img class="logo-image" data-logo src="/api/branding/logo?v=${Date.now()}" alt="โลโก้สาขา" onload="this.style.display=\'block\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'none\'" onerror="this.style.display=\'none\';var f=this.parentElement.querySelector(\'[data-logo-fallback]\');if(f)f.style.display=\'block\'"></div><h1>ระบบสาขาสังคม</h1><p>ระบบบริหารจัดการการเงิน สาขาสังคมศึกษา</p></div><form method="post" action="/api/login" class="login-card" id="login"><h2><i class="fa-solid fa-user-lock"></i> เข้าสู่ระบบ</h2><p class="sub">กรุณากรอกชื่อผู้ใช้และรหัสผ่านเพื่อเข้าสู่ระบบ</p><p id="loginError" role="alert" aria-live="polite" style="display:none;color:#b42318;text-align:center;margin:0 0 12px;font-weight:600"></p><label class="field"><i class="fa-regular fa-user"></i><input name="username" placeholder="ชื่อผู้ใช้" autocomplete="username" required></label><label class="field password-field"><i class="fa-solid fa-lock"></i><input name="password" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required><button class="password-toggle" type="button" aria-label="แสดงรหัสผ่าน" title="แสดง/ซ่อนรหัสผ่าน"><i class="fa-solid fa-eye" aria-hidden="true"></i></button></label><label class="remember"><input type="checkbox" id="remember" name="remember" value="1"> จดจำการเข้าสู่ระบบ</label><button class="primary" type="submit"><i class="fa-solid fa-arrow-right-to-bracket"></i> เข้าสู่ระบบ</button><div style="display:flex;align-items:center;gap:12px;margin:20px 0 14px;color:var(--muted);font-size:13px"><span style="height:1px;background:var(--line);flex:1"></span><span>หรือ</span><span style="height:1px;background:var(--line);flex:1"></span></div><div id="googleLoginButton" style="display:flex;justify-content:center;min-height:44px;width:100%"></div><a href="/api/discord/oauth/start?mode=login" class="discord-login-button"><i class="fa-brands fa-discord"></i> ลงชื่อเข้าใช้ด้วย Discord</a><small id="googleLoginHint" class="muted" style="display:block;text-align:center;margin-top:8px;line-height:1.5"></small></form></section></div>
 <script>
 const app=document.getElementById('app');const loginMarkup=document.querySelector('.login').outerHTML;let chart,headerClockTimer;
 function updateHeaderClock(){
@@ -1449,22 +1449,7 @@ window.__ssLoginSubmit = async function(event){
  }
  return false;
 };
-(function bindLoginSubmitHandler(){
- const form=document.getElementById('login');
- if(!form||form.dataset.loginSubmitBound==='1')return;
- form.removeAttribute('onsubmit');
- form.dataset.loginSubmitBound='1';
- form.addEventListener('submit',event=>{
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  if(typeof window.__ssLoginSubmit!=='function'){
-   const error=document.getElementById('loginError');
-   if(error){error.textContent='ไม่สามารถเริ่มการเข้าสู่ระบบได้ กรุณารีเฟรชหน้าเว็บแล้วลองอีกครั้ง';error.style.display='block';}
-   return;
-  }
-  void window.__ssLoginSubmit(event);
- },true);
-})();
+;
 window.__ssGoogleLoginSubmit = async function(credential){
  const button=document.getElementById('googleLoginButton'),error=document.getElementById('loginError'),hint=document.getElementById('googleLoginHint');
  if(error){error.style.display='none';error.textContent='';}
@@ -1572,8 +1557,7 @@ function withLoginCompatibility(baseHtml){
  const passkeyMarkup='<button type="button" class="primary" id="passkeyLoginButton" style="max-width:100%;margin:2px 0 12px;background:#fff;color:var(--wine);border:1px solid var(--wine);box-shadow:none"><i class="fa-solid fa-fingerprint"></i> เข้าสู่ระบบด้วยพาสคีย์</button>';
  let normalized=String(baseHtml||'').replace('<div id="googleLoginButton"',passkeyMarkup+'<div id="googleLoginButton"');
  normalized=normalized.replace(/<form\b(?=[^>]*\bid=(["'])login\1)[^>]*>/i,openTag=>{
-  const tag=openTag.replace(/\s+onsubmit=(["']).*?\1/i,'').replace(/\s+data-inline-login(?:=(["']).*?\1)?/i,'');
-  return tag.replace(/>$/,' data-inline-login="1">');
+  return openTag.replace(/\s+onsubmit=(["']).*?\1/i,'').replace(/\s+data-inline-login(?:=(["']).*?\1)?/i,'');
  });
  const script='';
  const passkeyLoginScript=String.raw`<script>(function(){
