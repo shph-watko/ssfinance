@@ -3037,7 +3037,7 @@ async function notifyAllChannels(env,ctx,message,pushMessage){
   ...(push.image?{image:push.image}:{})
  };
  const emailBody=String(message?.text||[title,...(message?.fields||[]).map(field=>field.label+': '+field.value)].join('\n'));
- const discordTask=Promise.resolve().then(()=>sendDiscordAutomaticNotification(env,message))
+ const discordTask=Promise.resolve().then(()=>discordSendAutomaticNotification(env,message))
   .then(async result=>{
    await recordDiscordNotificationDelivery(env,message,result);
    if(!result?.sent)console.error('Discord automatic notification not delivered',{title,channel_key:result?.channel_key||'',reason:result?.error||result?.reason||'unknown'});
