@@ -2149,8 +2149,19 @@ async function ensureDiscordReportPanel(env){
   allowed_mentions:{parse:[]}
  };
  if(old?.value&&oldChannel?.value===reportChannel){
-  const message=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages/'+encodeURIComponent(old.value),{method:'PATCH',body:payload});
-  return {updated:true,message_id:String(message.id||old.value)};
+  try{
+   const message=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages/'+encodeURIComponent(old.value),{method:'PATCH',body:payload});
+   return {updated:true,message_id:String(message.id||old.value)};
+  }catch(error){
+   const messageText=String(error?.message||error);
+   if(!/Discord API 404:\s*Unknown Message/i.test(messageText))throw error;
+   const replacementMessage=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages',{method:'POST',body:payload});
+   await env.DB.batch([
+    env.DB.prepare("INSERT INTO settings(key,value) VALUES('discord_report_panel_message_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(replacementMessage.id)),
+    env.DB.prepare("INSERT INTO settings(key,value) VALUES('discord_report_panel_channel_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(reportChannel)
+   ]);
+   return {created:true,replaced:true,previous_message_id:old.value,message_id:String(replacementMessage.id)};
+  }
  }
  const message=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages',{method:'POST',body:payload});
  await env.DB.batch([
