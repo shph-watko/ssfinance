@@ -104,7 +104,7 @@ function bindLoginForm(f){
  });
  f.addEventListener('submit',async e=>{
   e.preventDefault();
-  const b=f.querySelector('button'),username=f.elements.namedItem('username').value.trim(),password=f.elements.namedItem('password').value;
+  const b=f.querySelector('button[type="submit"],input[type="submit"]'),username=f.elements.namedItem('username').value.trim(),password=f.elements.namedItem('password').value;
   b.disabled=true;
   const errorBox=document.getElementById('loginError');
   if(errorBox){errorBox.textContent='';errorBox.style.display='none'}
@@ -1557,7 +1557,9 @@ function withLoginCompatibility(baseHtml){
  const passkeyMarkup='<button type="button" class="primary" id="passkeyLoginButton" style="max-width:100%;margin:2px 0 12px;background:#fff;color:var(--wine);border:1px solid var(--wine);box-shadow:none"><i class="fa-solid fa-fingerprint"></i> เข้าสู่ระบบด้วยพาสคีย์</button>';
  let normalized=String(baseHtml||'').replace('<div id="googleLoginButton"',passkeyMarkup+'<div id="googleLoginButton"');
  normalized=normalized.replace(/<form\b(?=[^>]*\bid=(["'])login\1)[^>]*>/i,openTag=>{
-  return openTag.replace(/\s+onsubmit=(["']).*?\1/i,'').replace(/\s+data-inline-login(?:=(["']).*?\1)?/i,'');
+  const tag=openTag.replace(/\s+onsubmit=(["']).*?\1/i,'').replace(/\s+data-inline-login(?:=(["']).*?\1)?/i,'');
+  const fallbackHandler="event.preventDefault();if(typeof window.__ssFinanceLoginCompatSubmit==='function'){return window.__ssFinanceLoginCompatSubmit(event);}var box=document.getElementById('loginError');if(box){box.textContent='ระบบเข้าสู่ระบบยังโหลดไม่ครบ กรุณารีเฟรชหน้าเว็บแล้วลองอีกครั้ง';box.style.display='block';}return false;";
+  return tag.replace(/>$/,' data-inline-login="1" onsubmit="'+fallbackHandler+'">');
  });
  const script=String.raw`<script>
 (function(){
@@ -1569,12 +1571,10 @@ function withLoginCompatibility(baseHtml){
   else if(window.Swal)window.Swal.fire({icon:'error',title:'ไม่สามารถเข้าสู่ระบบได้',text:String(message||'กรุณาลองอีกครั้ง'),confirmButtonColor:'#760d35'});
   else window.alert(String(message||'ไม่สามารถเข้าสู่ระบบได้'));
  }
- document.addEventListener('submit',function(event){
-  const form=event.target;
-  if(!form||form.id!=='login')return;
-  event.preventDefault();
-  event.stopPropagation();
-  event.stopImmediatePropagation();
+ window.__ssFinanceLoginCompatSubmit=function(event){
+  if(event){event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();}
+  const form=document.getElementById('login');
+  if(!form)return false;
   if(form.dataset.ssLoginBusy==='1')return false;
   form.dataset.ssLoginBusy='1';
   const submit=form.querySelector('button[type="submit"],input[type="submit"]');
@@ -1589,42 +1589,49 @@ function withLoginCompatibility(baseHtml){
   (async function(){
    try{
     if(!username||!password)throw new Error('กรุณากรอกชื่อผู้ใช้และรหัสผ่าน');
-    let rememberLogin=!!remember?.checked;
+    const rememberLogin=!!remember?.checked;
     if(rememberLogin){
      const consent=window.Swal?await window.Swal.fire({icon:'warning',title:'คำเตือนด้านความปลอดภัย',text:'หากท่านไม่ได้ใช้งานระบบเป็นเวลานาน หรือใช้อุปกรณ์สาธารณะ กรุณาออกจากระบบทุกครั้งเพื่อความปลอดภัย การจดจำการเข้าสู่ระบบจะคงสถานะไว้ 7 วัน',showCancelButton:true,confirmButtonText:'รับทราบและดำเนินการต่อ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35'}):{isConfirmed:window.confirm('การจดจำการเข้าสู่ระบบจะคงสถานะไว้ 7 วัน โปรดออกจากระบบเมื่อใช้อุปกรณ์สาธารณะ')};
      if(!consent.isConfirmed){if(remember)remember.checked=false;return;}
     }
-    const response=await fetch('/api/login',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({username:username,password:password,remember:rememberLogin})});
+    const response=await fetch('/api/login',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({username:username,password:password,remember:rememberLogin})});
     const result=await response.json().catch(function(){return {}});
     if(!response.ok)throw new Error(result.message||'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
     if(result.requires_2fa){
-     if(!window.Swal)throw new Error('บัญชีนี้เปิดใช้การยืนยันตัวตนสองขั้นตอน กรุณาเปิด JavaScript และลองใหม่อีกครั้ง');
+     if(!window.Swal)throw new Error('บัญชีนี้เปิดใช้การยืนยันตัวตนสองขั้นตอน กรุณาเปิด JavaScript แล้วลองใหม่อีกครั้ง');
      const otp=await window.Swal.fire({icon:'info',title:'ยืนยันตัวตนสองขั้นตอน',text:'กรอกรหัส 6 หลักจากแอป Duo Mobile หรือ Google Authenticator',input:'text',inputPlaceholder:'รหัสยืนยัน 6 หลัก',inputAttributes:{inputmode:'numeric',maxlength:6,autocomplete:'one-time-code',autocapitalize:'off'},showCancelButton:true,confirmButtonText:'ยืนยันตัวตน',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35',inputValidator:function(value){return /^[0-9]{6}$/.test(String(value||''))?undefined:'กรุณากรอกรหัสให้ครบ 6 หลัก'}});
      if(!otp.isConfirmed)return;
-     const verifyResponse=await fetch('/api/login/2fa',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({challenge_token:result.challenge_token,code:otp.value})});
+     const verifyResponse=await fetch('/api/login/2fa',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({challenge_token:result.challenge_token,code:otp.value})});
      const verifyResult=await verifyResponse.json().catch(function(){return {}});
      if(!verifyResponse.ok)throw new Error(verifyResult.message||'ไม่สามารถยืนยันตัวตนสองขั้นตอนได้');
     }
-    const meResponse=await fetch('/api/me',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}});
+    const meResponse=await fetch('/api/me',{method:'GET',credentials:'include',cache:'no-store',headers:{'Accept':'application/json'}});
     const me=await meResponse.json().catch(function(){return {}});
-    if(!meResponse.ok||!me.user)throw new Error('เข้าสู่ระบบแล้ว แต่เบราว์เซอร์ไม่ได้รับ Session กรุณาเปิดใช้งานคุกกี้สำหรับเว็บไซต์นี้');
-    if(typeof window.dashboard==='function'){
-     await window.dashboard();
-     if(document.getElementById('login'))window.location.replace('/?login=success&_ss_login_refresh='+Date.now());
-    }else{
-     window.location.replace('/?login=success&_ss_login_refresh='+Date.now());
-    }
+    if(!meResponse.ok||!me.user)throw new Error('ตรวจสอบรหัสผ่านแล้ว แต่เบราว์เซอร์ไม่ได้รับ Session กรุณาอนุญาตคุกกี้ของเว็บไซต์นี้ แล้วลองเข้าสู่ระบบอีกครั้ง');
+    const resumeParams=new URLSearchParams(location.search);
+    resumeParams.delete('discord_2fa');
+    resumeParams.set('login','success');
+    resumeParams.set('_ss_login_refresh',String(Date.now()));
+    window.location.replace('/?'+resumeParams.toString());
     completed=true;
    }catch(error){
-    showLoginError(error&&error.message||'เกิดข้อผิดพลาด ไม่สามารถเข้าสู่ระบบได้');
-    if(typeof window.Swal!=='undefined'&&window.Swal&&errorBox)window.Swal.fire({icon:'error',title:'ไม่สามารถเข้าสู่ระบบได้',text:error&&error.message||'กรุณาลองอีกครั้ง',confirmButtonColor:'#760d35'});
+    const message=String(error&&error.message||'เกิดข้อผิดพลาด ไม่สามารถเข้าสู่ระบบได้');
+    showLoginError(message);
+    if(typeof window.Swal!=='undefined'&&window.Swal&&errorBox)window.Swal.fire({icon:'error',title:'ไม่สามารถเข้าสู่ระบบได้',text:message,confirmButtonColor:'#760d35'});
    }finally{
     form.dataset.ssLoginBusy='0';
     if(submit&&submit.isConnected&&!completed){submit.disabled=false;submit.innerHTML=originalLabel;}
    }
   })();
   return false;
- },true);
+ };
+ const loginForm=document.getElementById('login');
+ if(loginForm){
+  loginForm.removeAttribute('action');
+  loginForm.removeAttribute('method');
+  loginForm.setAttribute('data-inline-login','1');
+  loginForm.addEventListener('submit',window.__ssFinanceLoginCompatSubmit,true);
+ }
 })();
 </script>`;
  const passkeyLoginScript=String.raw`<script>(function(){
