@@ -3137,7 +3137,7 @@ if(url.pathname==='/api/discord/payment/intent'&&request.method==='GET'){
   total_due:period.total_due,payable:Math.max(0,Number(period.total_due||0)-Number(period.pending||0))
  })).filter(period=>period.payable>0);
  const transferAccount=await env.DB.prepare("SELECT a.id,a.bank_name,a.account_name,a.account_number,a.purpose FROM bank_accounts a JOIN settings s ON s.value=a.id WHERE s.key='contribution_bank_account_id' AND a.active=1 LIMIT 1").first();
- return json({ok:true,linked:true,payment_ref:tokenHash,periods,transfer_account:transferAccount||null,display_name:u.display_name||u.username||'สมาชิก',logo_url:'/api/branding/logo'});
+ return json({ok:true,linked:true,payment_ref:tokenHash,periods,transfer_account:transferAccount||null,display_name:u.display_name||u.username||'สมาชิก',logo_url:'/api/branding/logo',discord_return_url:discordPaymentReturnUrl(env)});
 }
 if(url.pathname==='/api/discord/payment/cancel'&&request.method==='POST'){
  const value=await request.json().catch(()=>({})),tokenHash=String(value.payment_ref||'');
