@@ -2841,8 +2841,15 @@ if(url.pathname==='/api/discord/account'&&request.method==='DELETE'){
 }
 if(url.pathname==='/api/discord/channels'&&request.method==='GET'){
  if(!discordCanManage(u))return json({message:'เฉพาะผู้ดูแลระบบสูงสุดและนักพัฒนาเท่านั้น'},403);
- try{return json({channels:await discordGetGuildChannels(env),guild_id:String(env.DISCORD_GUILD_ID||'')})}
- catch(error){return json({message:error.message||'ไม่สามารถโหลดห้อง Discord ได้'},503)}
+ try{
+  const channels=await discordGetGuildChannels(env);
+  let report_panel;
+  if(url.searchParams.get('ensure_report_panel')==='1'){
+   try{report_panel=await ensureDiscordReportPanel(env)}
+   catch(error){console.error('Discord report panel manual setup failed',{message:error?.message});return json({message:error?.message||'ไม่สามารถสร้างแผงรายงานปัญหาได้'},503)}
+  }
+  return json({channels,guild_id:String(env.DISCORD_GUILD_ID||''),...(report_panel?{report_panel}:{})});
+ }catch(error){return json({message:error.message||'ไม่สามารถโหลดห้อง Discord ได้'},503)}
 }
 if(url.pathname==='/api/discord/send'&&request.method==='POST'){
  if(!discordCanManage(u))return json({message:'เฉพาะผู้ดูแลระบบสูงสุดและนักพัฒนาเท่านั้น'},403);
