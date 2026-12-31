@@ -2206,6 +2206,30 @@ async function discordInteractionResponse(request,env,ctx){
  }
  if(interaction.type===3){
   const customId=String(interaction.data?.custom_id||'');
+  if(customId==='ssfinance:payment:start'){
+   const actor=interaction.member?.user||interaction.user||{},discordUserId=String(actor.id||'');
+   if(!discordUserId)return respond({type:4,data:{content:'ไม่สามารถระบุบัญชี Discord ของท่านได้ กรุณาลองใหม่',flags:64}});
+   const isDirectMessage=!interaction.guild_id;
+   const allowedChannel=isDirectMessage||String(interaction.channel_id||'')===String(env.DISCORD_FINANCE_CHANNEL_ID||'');
+   const allowedGuild=isDirectMessage||!env.DISCORD_GUILD_ID||String(interaction.guild_id||'')===String(env.DISCORD_GUILD_ID);
+   if(!allowedChannel||!allowedGuild)return respond({type:4,data:{content:'ปุ่มชำระเงินนี้ใช้ได้จากห้องแจ้งเตือนการเงินหรือข้อความส่วนตัวจาก SSFinance Bot เท่านั้น',flags:64}});
+   try{
+    const token=discordBase64Url(crypto.getRandomValues(new Uint8Array(32))),tokenHash=await digest(token),now=Math.floor(Date.now()/1000);
+    const interactionExpires=now+15*60,expires=now+30*60;
+    const encrypted=await encryptSecurityData(env,{token:String(interaction.token||''),application_id:String(interaction.application_id||env.DISCORD_CLIENT_ID||''),expires_at:interactionExpires});
+    await env.DB.prepare("INSERT INTO discord_payment_intents(token_hash,discord_user_id,interaction_token_enc,interaction_application_id,interaction_expires_at,expires_at,status) VALUES(?,?,?,?,?,?,'open')")
+     .bind(tokenHash,discordUserId,encrypted,String(interaction.application_id||env.DISCORD_CLIENT_ID||''),interactionExpires,expires).run();
+    const paymentUrl='https://ssfinance.mywebapp.website/?discord_payment='+encodeURIComponent(token);
+    return respond({type:4,data:{
+     content:'ระบบเตรียมรายการชำระเงินให้แล้ว กดปุ่มด้านล่างเพื่อเข้าสู่ระบบ SSFinance และตรวจสอบบัญชี Discord ก่อนชำระเงิน (ลิงก์มีอายุ 30 นาที)',
+     flags:64,
+     components:[{type:1,components:[{type:2,style:5,label:'เปิดหน้าเข้าสู่ระบบและชำระเงิน',url:paymentUrl}]}]
+    }});
+   }catch(error){
+    console.error('Discord contribution payment intent create failed',{message:error?.message});
+    return respond({type:4,data:{content:'ไม่สามารถเริ่มรายการชำระเงินได้ กรุณาลองกดปุ่มอีกครั้ง',flags:64}});
+   }
+  }
   if(customId==='ssfinance:report:open'){
    const validChannel=String(interaction.channel_id||'')===String(env.DISCORD_REPORT_CHANNEL_ID||''),validGuild=!env.DISCORD_GUILD_ID||String(interaction.guild_id||'')===String(env.DISCORD_GUILD_ID);
    if(!validChannel||!validGuild)return respond({type:4,data:{content:'ปุ่มรายงานปัญหานี้ไม่สามารถใช้งานในห้องนี้ได้',flags:64}});
