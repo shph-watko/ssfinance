@@ -353,6 +353,7 @@ async function renderDiscordPaymentCheckout(token='',reference=''){
     await api('/discord/payment/cancel',{method:'POST',body:JSON.stringify({payment_ref:ref})});
     page('ยกเลิกการทำรายการแล้ว','ท่านสามารถกลับไปยัง Discord ได้','<section class="card"><p>ทำรายการไม่สำเร็จ ท่านยกเลิกการทำรายการ</p><button class="primary" id="discordPaymentReturn">กลับไปยัง Discord</button></section>');
     const back=document.getElementById('discordPaymentReturn');if(back)back.onclick=()=>location.assign(returnUrl);
+    setTimeout(()=>location.assign(returnUrl),700);
    }catch(error){notify(error.message||'ไม่สามารถยกเลิกรายการได้','error');button.disabled=false}
   };
  };
