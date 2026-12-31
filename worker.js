@@ -4082,7 +4082,7 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ตรวจสอบเงินสมทบ'},403);
  const v=await request.json();if(!['approved','rejected'].includes(v.status)||!v.payment_id)return json({message:'ข้อมูลการตรวจสอบไม่ถูกต้อง'},400);
  const p=await env.DB.prepare("SELECT id,user_id,period_id,amount,proof_key FROM contribution_payments WHERE id=? AND status='pending'").bind(v.payment_id).first();if(!p)return json({message:'ไม่พบรายการที่รอตรวจสอบ'},404);
- const reviewed=await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=datetime(\\'now\\',\\'+7 hours\\'),review_note=? WHERE id=? AND status=\\'pending\\'').bind(v.status,u.id,String(v.note||'').trim(),p.id).run();
+ const reviewed=await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=datetime(\'now\',\'+7 hours\'),review_note=? WHERE id=? AND status=\'pending\'').bind(v.status,u.id,String(v.note||'').trim(),p.id).run();
  if((reviewed.meta?.changes||0)!==1)return json({message:'รายการนี้ได้รับการตรวจสอบไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(p.period_id).first();
  const member=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(p.user_id).first();
