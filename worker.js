@@ -4027,7 +4027,7 @@ if(url.pathname==='/api/contributions'&&request.method==='POST'){
   throw insertError;
  }
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','contribution_period',id,JSON.stringify({week_start:weekStart,due_at:dueAt,amount,late_fee_per_day:late})).run();
- notifyAllChannels(env,ctx,{mode:'text',discordCategory:'finance',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\\nเปิดรอบเงินสมทบ '+title+' แล้ว\\nกำหนดชำระ: '+dueAt+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+title+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?view=contributions',tag:'ssfinance-contribution-'+title});
+ notifyAllChannels(env,ctx,{mode:'text',discordCategory:'finance',title:'เปิดรอบเงินสมทบใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเปิดรอบเงินสมทบ '+title+' แล้ว\\nกำหนดชำระ: '+dueAt+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดของท่าน'},{title:'เปิดรอบเงินสมทบใหม่',body:'เปิดรอบ '+title+' แล้ว กำหนดชำระ '+dueAt+' กรุณาเข้าสู่ระบบเพื่อตรวจสอบรายละเอียด',url:'/?view=contributions',tag:'ssfinance-contribution-'+title});
  return json({ok:true,id,already_created:false});
 }
 if(url.pathname==='/api/contributions/member-debt'&&request.method==='DELETE'){
