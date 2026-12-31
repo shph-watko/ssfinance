@@ -380,7 +380,7 @@ async function renderDiscordPaymentCheckout(token='',reference=''){
   bindCancel();return;
  }
  const options=periods.map(p=>'<option value="'+esc(p.period_id)+'" data-payable="'+Number(p.payable||0)+'">'+esc(p.title)+' — '+esc(p.week_start)+'</option>').join('');
- const logo='<img src="'+esc(data.logo_url||'/api/branding/logo')+'" alt="โลโก้สาขาสังคม" style="display:block;max-width:180px;max-height:100px;object-fit:contain;margin:0 auto 14px" onerror="this.style.display=\'none\'">';
+ const logo='<img src="'+esc(data.logo_url||'/api/branding/logo')+'" alt="โลโก้สาขาสังคม" style="display:block;max-width:180px;max-height:100px;object-fit:contain;margin:0 auto 14px" onerror="this.style.display=&quot;none&quot;">';
  page('รายการชำระเงินสมทบ','ตรวจสอบยอดและแนบหลักฐานการโอนเงิน',
   '<section class="card" style="max-width:760px;margin:auto"><div style="text-align:center">'+logo+'<h2>รายการชำระเงินสมทบ</h2><p class="muted">'+esc(data.display_name||'สมาชิก')+'</p></div><form id="discordContributionPayForm">'+
   '<label>รอบเงินสมทบ</label><select class="field" id="discordContributionPeriod" name="period_id" required>'+options+'</select>'+
