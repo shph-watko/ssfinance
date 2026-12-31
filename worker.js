@@ -334,6 +334,89 @@ async function renderFinance(){
  document.querySelectorAll('[data-account-balance]').forEach(button=>button.onclick=async()=>{const a=accounts.find(x=>x.id===button.dataset.accountBalance);if(!a)return;const result=await Swal.fire({title:'ปรับยอดคงเหลือบัญชี',html:'<p>บัญชี '+esc(a.bank_name)+' · '+esc(a.purpose)+'</p><input id="swal-balance" type="number" step="0.01" class="swal2-input" value="'+(Number(a.balance||0)/100).toFixed(2)+'">',showCancelButton:true,confirmButtonText:'บันทึกยอดใหม่',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35',preConfirm:()=>{const value=Number(document.getElementById('swal-balance').value);if(!Number.isFinite(value)){Swal.showValidationMessage('กรุณาระบุยอดเงินที่ถูกต้อง');return false}return{id:a.id,balance:value}}});if(result.isConfirmed){try{await api('/accounts',{method:'PATCH',body:JSON.stringify(result.value)});notify('ปรับยอดคงเหลือเรียบร้อยแล้ว');renderFinance()}catch(err){notify(err.message||'ไม่สามารถปรับยอดได้','error')}}});
  document.querySelectorAll('[data-transaction-delete]').forEach(button=>button.onclick=async()=>{const ok=await Swal.fire({icon:'warning',title:'ยืนยันการลบรายการเงินจริง',text:'รายการทางการเงินและหลักฐานแนบจะถูกลบถาวร และยอดบัญชีจะคำนวณใหม่',showCancelButton:true,confirmButtonText:'ลบรายการ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b42318'}).then(x=>x.isConfirmed);if(!ok)return;try{await api('/transactions',{method:'DELETE',body:JSON.stringify({id:button.dataset.transactionDelete})});notify('ลบรายการเรียบร้อยแล้ว');renderFinance()}catch(err){notify(err.message||'ไม่สามารถลบรายการได้','error')}});
 }
+async function renderDiscordPaymentCheckout(token='',reference=''){
+ const paymentRef=String(reference||''),rawToken=String(token||'');
+ page('กำลังตรวจสอบรายการชำระเงิน','กำลังตรวจสอบบัญชี Discord และยอดเงินสมทบของท่าน','<section class="card empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังตรวจสอบข้อมูล</section>');
+ let data;
+ try{data=await api('/discord/payment/intent?token='+encodeURIComponent(rawToken)+'&ref='+encodeURIComponent(paymentRef))}
+ catch(error){
+  page('ไม่สามารถเปิดรายการชำระเงินได้','กรุณากลับไปเริ่มรายการใหม่จาก Discord','<section class="card"><p class="money-negative">'+esc(error.message||'เกิดข้อผิดพลาด')+'</p><button class="action" id="discordPaymentBack">กลับไปยัง Discord</button></section>');
+  const back=document.getElementById('discordPaymentBack');if(back)back.onclick=()=>location.assign('https://discord.com/channels/1588026575750955050/1588027076559118457');return;
+ }
+ const ref=String(data.payment_ref||paymentRef),returnUrl=String(data.discord_return_url||'https://discord.com/channels/1588026575750955050/1588027076559118457');
+ const cancelButton='<button type="button" class="action danger" id="discordPaymentCancel" style="width:100%;margin-top:10px">ยกเลิกการทำรายการ</button>';
+ const bindCancel=()=>{
+  const button=document.getElementById('discordPaymentCancel');
+  if(button)button.onclick=async()=>{
+   button.disabled=true;
+   try{
+    await api('/discord/payment/cancel',{method:'POST',body:JSON.stringify({payment_ref:ref})});
+    page('ยกเลิกการทำรายการแล้ว','ท่านสามารถกลับไปยัง Discord ได้','<section class="card"><p>ทำรายการไม่สำเร็จ ท่านยกเลิกการทำรายการ</p><button class="primary" id="discordPaymentReturn">กลับไปยัง Discord</button></section>');
+    const back=document.getElementById('discordPaymentReturn');if(back)back.onclick=()=>location.assign(returnUrl);
+   }catch(error){notify(error.message||'ไม่สามารถยกเลิกรายการได้','error');button.disabled=false}
+  };
+ };
+ if(data.needs_link){
+  page('เชื่อมต่อบัญชี Discord','เพื่อยืนยันว่าบัญชี SSFinance เป็นเจ้าของบัญชี Discord ที่เริ่มรายการนี้',
+   '<section class="card" style="max-width:680px;margin:auto"><div style="text-align:center;padding:14px"><i class="fa-brands fa-discord" style="font-size:54px;color:#5865f2"></i><h2>ยังไม่ได้เชื่อมต่อบัญชี Discord</h2><p class="muted">กรุณาเชื่อมต่อบัญชี Discord ที่ใช้กดปุ่มชำระเงิน เพื่อดำเนินรายการต่อ</p><a class="primary" style="display:block;text-align:center;text-decoration:none" href="/api/discord/oauth/start?mode=link&payment_ref='+encodeURIComponent(ref)+'">เชื่อมต่อบัญชี Discord</a>'+cancelButton+'</div></section>');
+  bindCancel();return;
+ }
+ if(data.mismatch){
+  const replacement=data.can_replace
+   ?'<a class="primary" style="display:block;text-align:center;text-decoration:none" href="/api/discord/oauth/start?mode=link&payment_ref='+encodeURIComponent(ref)+'&replace=1">เปลี่ยนบัญชีเชื่อมต่อ Discord</a>'
+   :'<p class="money-negative">บัญชี Discord ต้นทางเชื่อมอยู่กับบัญชี SSFinance อื่นแล้ว กรุณาเข้าสู่ระบบด้วยบัญชี SSFinance ที่เชื่อมไว้เดิม</p>';
+  page('ตรวจสอบบัญชี Discord','บัญชีที่เชื่อมต่อไม่ตรงกับบัญชีที่เริ่มรายการชำระเงิน',
+   '<section class="card" style="max-width:680px;margin:auto"><div style="text-align:center;padding:16px"><i class="fa-solid fa-circle-xmark" style="font-size:56px;color:#b42318"></i><h2>บัญชีที่เชื่อมไว้ไม่ตรงกับบัญชีต้นทาง</h2><p class="muted">กรุณาเปลี่ยนบัญชีที่เชื่อมต่อ</p>'+replacement+cancelButton+'</div></section>');
+  bindCancel();return;
+ }
+ const periods=Array.isArray(data.periods)?data.periods:[],account=data.transfer_account||null;
+ if(!account){
+  page('ยังไม่พร้อมรับชำระ','ผู้ดูแลระบบยังไม่ได้กำหนดบัญชีรับโอนเงินสมทบ','<section class="card"><p class="money-negative">กรุณาติดต่อผู้ดูแลระบบเพื่อกำหนดบัญชีรับโอน ก่อนเริ่มชำระเงิน</p>'+cancelButton+'</section>');
+  bindCancel();return;
+ }
+ if(!periods.length){
+  page('ไม่พบยอดเงินสมทบที่ต้องชำระ','ระบบตรวจสอบแล้วไม่พบยอดค้างที่สามารถส่งชำระได้','<section class="card"><p>ท่านอาจชำระครบแล้ว หรือมีรายการรอตรวจสอบอยู่</p>'+cancelButton+'</section>');
+  bindCancel();return;
+ }
+ const options=periods.map(p=>'<option value="'+esc(p.period_id)+'" data-payable="'+Number(p.payable||0)+'">'+esc(p.title)+' — '+esc(p.week_start)+'</option>').join('');
+ const logo='<img src="'+esc(data.logo_url||'/api/branding/logo')+'" alt="โลโก้สาขาสังคม" style="display:block;max-width:180px;max-height:100px;object-fit:contain;margin:0 auto 14px" onerror="this.style.display=\'none\'">';
+ page('รายการชำระเงินสมทบ','ตรวจสอบยอดและแนบหลักฐานการโอนเงิน',
+  '<section class="card" style="max-width:760px;margin:auto"><div style="text-align:center">'+logo+'<h2>รายการชำระเงินสมทบ</h2><p class="muted">'+esc(data.display_name||'สมาชิก')+'</p></div><form id="discordContributionPayForm">'+
+  '<label>รอบเงินสมทบ</label><select class="field" id="discordContributionPeriod" name="period_id" required>'+options+'</select>'+
+  '<label>จำนวนเงินที่ต้องชำระ</label><div id="discordContributionAmount" style="font-size:clamp(32px,7vw,44px);font-weight:900;color:#b42318;padding:12px 0">'+money(Number(periods[0].payable||0))+'</div>'+
+  '<div style="padding:14px;border:1px solid var(--line);border-radius:12px;background:#fffafb;margin:12px 0"><h3 style="margin-top:0"><i class="fa-solid fa-building-columns"></i> บัญชีสำหรับโอนเงิน</h3><div><b>'+esc(account.bank_name||'-')+'</b></div><div>ชื่อบัญชี: <b>'+esc(account.account_name||'-')+'</b></div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span>เลขที่บัญชี: <b id="discordBankNumber">'+esc(account.account_number||'-')+'</b></span><button type="button" class="action" id="discordCopyBank"><i class="fa-regular fa-copy"></i> คัดลอก</button></div></div>'+
+  '<label>แนบสลิปการโอน (JPG, PNG หรือ PDF ไม่เกิน 10 MB)</label><input class="field" type="file" name="proof" accept="image/jpeg,image/png,application/pdf" required>'+
+  '<input type="hidden" name="discord_intent_hash" value="'+esc(ref)+'">'+
+  '<button type="submit" class="primary" id="discordContributionPaySubmit" style="width:100%">ชำระเงิน</button>'+cancelButton+'</form></section>');
+ const select=document.getElementById('discordContributionPeriod'),amount=document.getElementById('discordContributionAmount'),form=document.getElementById('discordContributionPayForm'),submit=document.getElementById('discordContributionPaySubmit');
+ const updateAmount=()=>{const option=select.options[select.selectedIndex];amount.textContent=money(Number(option?.dataset.payable||0))};
+ select.onchange=updateAmount;updateAmount();
+ const copy=document.getElementById('discordCopyBank');
+ if(copy)copy.onclick=async()=>{
+  const value=String(account.account_number||'');if(!value)return;
+  try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(value);else{const input=document.createElement('textarea');input.value=value;input.style.position='fixed';input.style.opacity='0';document.body.appendChild(input);input.select();if(!document.execCommand('copy'))throw new Error('copy failed');input.remove()}notify('คัดลอกเลขที่บัญชีแล้ว')}
+  catch(_){notify('คัดลอกไม่สำเร็จ กรุณาคัดลอกเลขที่บัญชีด้วยตนเอง','error')}
+ };
+ bindCancel();
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const file=form.elements.namedItem('proof')?.files?.[0];
+  if(!file){notify('กรุณาแนบสลิปการโอนเงิน','error');return}
+  if(file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type)){notify('ไฟล์ต้องเป็น JPG, PNG หรือ PDF และมีขนาดไม่เกิน 10 MB','error');return}
+  submit.disabled=true;submit.textContent='กำลังส่งรายการ...';
+  try{
+   const response=await fetch('/api/contributions/pay',{method:'POST',credentials:'include',cache:'no-store',body:new FormData(form)});
+   const result=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(result.message||'ไม่สามารถส่งรายการชำระเงินได้');
+   let seconds=5;
+   page('ส่งรายการชำระเงินสำเร็จ','กรุณารอการตรวจสอบจากผู้ดูแลระบบ',
+    '<section class="card" style="max-width:620px;margin:auto;text-align:center;padding:28px"><i class="fa-solid fa-circle-check" style="font-size:64px;color:#16834a"></i><h2>ส่งรายการชำระเงินสำเร็จ</h2><p>กรุณารอการตรวจสอบ</p><p class="muted">ระบบจะกลับไปยัง Discord ใน <b id="discordPaymentCountdown">5</b> วินาที</p><button class="primary" id="discordPaymentReturn" style="width:100%">กลับไปยัง Discord</button></section>');
+   const back=document.getElementById('discordPaymentReturn');if(back)back.onclick=()=>location.assign(returnUrl);
+   const countdown=document.getElementById('discordPaymentCountdown');
+   const timer=setInterval(()=>{seconds--;if(countdown)countdown.textContent=String(Math.max(0,seconds));if(seconds<=0){clearInterval(timer);location.assign(returnUrl)}},1000);
+  }catch(error){notify(error.message||'ส่งรายการไม่สำเร็จ','error');submit.disabled=false;submit.textContent='ชำระเงิน'}
+ };
+}
 async function renderContributions(){
  const isSuperAdmin=window.ssUser.role==='super_admin';
  const [d,bankData]=await Promise.all([api('/contributions'),isSuperAdmin?api('/accounts'):Promise.resolve({items:[]})]);
@@ -1283,7 +1366,7 @@ if(me.user.role==='member'){
  if(memberGoReimbursements)memberGoReimbursements.onclick=()=>loadView('reimbursements');
  const memberGoProjects=document.getElementById('memberGoProjects');
  if(memberGoProjects)memberGoProjects.onclick=()=>loadView('projects');
-}window.ssUser=me.user;const dashboardContent=document.getElementById('pageContent');window.ssDashboardContent=dashboardContent?dashboardContent.innerHTML:'';drawDashboardChart(s);await showUserAnnouncements();startFinancialYearWatcher();startSecurityNotificationWatcher();const routeParams=new URLSearchParams(location.search),openMenu=routeParams.get('ss_open_menu')||routeParams.get('view');if(['finance','contributions','reimbursements','projects','documents','reports','members','settings','audit','announcements','pwa-install','web-push-manager','security-2fa','security-email','security-passkeys','discord-notifications','discord-account'].includes(openMenu)){const routeButton=document.querySelector('[data-view="'+openMenu+'"]');if(routeButton&&!routeButton.hidden)await loadView(openMenu)}
+}window.ssUser=me.user;const dashboardContent=document.getElementById('pageContent');window.ssDashboardContent=dashboardContent?dashboardContent.innerHTML:'';drawDashboardChart(s);await showUserAnnouncements();startFinancialYearWatcher();startSecurityNotificationWatcher();const routeParams=new URLSearchParams(location.search),openMenu=routeParams.get('ss_open_menu')||routeParams.get('view');if(routeParams.has('discord_payment')||routeParams.has('discord_payment_ref')){await renderDiscordPaymentCheckout(routeParams.get('discord_payment')||'',routeParams.get('discord_payment_ref')||'');return}if(['finance','contributions','reimbursements','projects','documents','reports','members','settings','audit','announcements','pwa-install','web-push-manager','security-2fa','security-email','security-passkeys','discord-notifications','discord-account'].includes(openMenu)){const routeButton=document.querySelector('[data-view="'+openMenu+'"]');if(routeButton&&!routeButton.hidden)await loadView(openMenu)}
 };
 initLogoImages(app);bindLoginForm(document.getElementById('login'));
 async function showDashboardLoadError(error){
@@ -1328,7 +1411,7 @@ window.__ssLoginSubmit = async function(event){
   if(!meResponse.ok)throw new Error('เซิร์ฟเวอร์รับรหัสผ่านแล้ว แต่เบราว์เซอร์ไม่ได้ส่ง Session กลับมา กรุณาอนุญาตคุกกี้ของเว็บไซต์นี้');
   const me=await meResponse.json();
   if(!me.user)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้หลังเข้าสู่ระบบ');
-  window.location.replace('/?login=success&_ss_login_refresh='+Date.now());return true;
+  const resumeParams=new URLSearchParams(location.search);resumeParams.delete('discord_2fa');resumeParams.set('login','success');resumeParams.set('_ss_login_refresh',String(Date.now()));window.location.replace('/?'+resumeParams.toString());return true;
  }catch(err){
   const message=String(err&&err.message||'เกิดข้อผิดพลาด ไม่สามารถเข้าสู่ระบบได้');
   if(error){error.textContent=message;error.style.display='block';}
@@ -1360,7 +1443,7 @@ window.__ssGoogleLoginSubmit = async function(credential){
   if(!meResponse.ok)throw new Error('Google ยืนยันตัวตนแล้ว แต่เบราว์เซอร์ไม่ได้รับ Session กรุณาอนุญาตคุกกี้ของเว็บไซต์');
   const me=await meResponse.json().catch(()=>({}));
   if(!me.user)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้หลังเข้าสู่ระบบ');
-  window.location.replace('/?login=success&_ss_login_refresh='+Date.now());return true;
+  const resumeParams=new URLSearchParams(location.search);resumeParams.delete('discord_2fa');resumeParams.set('login','success');resumeParams.set('_ss_login_refresh',String(Date.now()));window.location.replace('/?'+resumeParams.toString());return true;
  }catch(err){
   const message=String(err&&err.message||'ไม่สามารถเข้าสู่ระบบด้วย Google ได้ กรุณาลองอีกครั้ง');
   if(error){error.textContent=message;error.style.display='block';}
