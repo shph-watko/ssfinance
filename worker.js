@@ -1571,8 +1571,8 @@ async function userReleaseHtml(env,user){
 function withLoginCompatibility(baseHtml){
  const passkeyMarkup='<button type="button" class="primary" id="passkeyLoginButton" style="max-width:100%;margin:2px 0 12px;background:#fff;color:var(--wine);border:1px solid var(--wine);box-shadow:none"><i class="fa-solid fa-fingerprint"></i> เข้าสู่ระบบด้วยพาสคีย์</button>';
  let normalized=String(baseHtml||'').replace('<div id="googleLoginButton"',passkeyMarkup+'<div id="googleLoginButton"');
- normalized=normalized.replace(/<form\\b(?=[^>]*\\bid=(["'])login\\1)[^>]*>/i,openTag=>{
-  const tag=openTag.replace(/\\s+onsubmit=(["']).*?\\1/i,'').replace(/\\s+data-inline-login(?:=(["']).*?\\1)?/i,'');
+ normalized=normalized.replace(/<form\b(?=[^>]*\bid=(["'])login\1)[^>]*>/i,openTag=>{
+  const tag=openTag.replace(/\s+onsubmit=(["']).*?\1/i,'').replace(/\s+data-inline-login(?:=(["']).*?\1)?/i,'');
   return tag.replace(/>$/,' data-inline-login="1">');
  });
  const script='';
