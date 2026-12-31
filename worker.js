@@ -4082,7 +4082,7 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  if(!['super_admin','treasurer'].includes(u.role))return json({message:'ไม่มีสิทธิ์ตรวจสอบเงินสมทบ'},403);
  const v=await request.json();if(!['approved','rejected'].includes(v.status)||!v.payment_id)return json({message:'ข้อมูลการตรวจสอบไม่ถูกต้อง'},400);
  const p=await env.DB.prepare("SELECT id,user_id,period_id,amount,proof_key FROM contribution_payments WHERE id=? AND status='pending'").bind(v.payment_id).first();if(!p)return json({message:'ไม่พบรายการที่รอตรวจสอบ'},404);
- const reviewed=await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=datetime(\'now\',\'+7 hours\'),review_note=? WHERE id=? AND status=\'pending\'').bind(v.status,u.id,String(v.note||'').trim(),p.id).run();
+ const reviewed=await env.DB.prepare('UPDATE contribution_payments SET status=?,reviewed_by=?,reviewed_at=datetime(\\'now\\',\\'+7 hours\\'),review_note=? WHERE id=? AND status=\\'pending\\'').bind(v.status,u.id,String(v.note||'').trim(),p.id).run();
  if((reviewed.meta?.changes||0)!==1)return json({message:'รายการนี้ได้รับการตรวจสอบไปแล้ว กรุณาโหลดข้อมูลใหม่'},409);
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(p.period_id).first();
  const member=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(p.user_id).first();
@@ -4104,53 +4104,11 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  }else{
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'หลักฐานเงินสมทบต้องแก้ไข','เหรัญญิกไม่อนุมัติหลักฐานเงินสมทบ'+(v.note?' เนื่องจาก: '+String(v.note).trim():'' )+' กรุณาตรวจสอบและส่งหลักฐานใหม่').run();
  }
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status,note:String(v.note||''),user_id:p.user_id,amount:p.amount,remaining_due:debt?.totalDue??null,fee_due:debt?.feeDue??null,settled:debt?.settled??false})).run();
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status,note:String(v.note||''),user_id:p.user_id,amount:p.amount,remaining_due:debt?.totalDue??null,fee_due:debt?.feeDue??null,settled:!!debt?.settled})).run();
  if(v.status==='approved'){
   const fullName=String(member?.display_name||'สมาชิก').trim();
   try{
-   await discordSendAutomaticNotification(env,{
-    discordCategory:'finance',
-    title:'อนุมัติรายการชำระเงินสมทบแล้ว',
-    text:'ชื่อ-สกุล: '+fullName+'\nรายการ: '+String(period?.title||'เงินสมทบสาขา')+'\nยอดที่อนุมัติ: '+formatBahtAmount(p.amount)+'\nสถานะ: ผู้ดูแลยืนยันการชำระเงินแล้ว'
-   });
-  }catch(error){console.error('Discord contribution approval announcement failed',{payment_id:p.id,message:error?.message})}
-  try{
-   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
-   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'SSFinance ยืนยันรายการชำระเงินสมทบของท่านแล้ว ('+String(period?.title||'เงินสมทบ')+').',allowed_mentions:{parse:[]}});
-  }catch(error){console.error('Discord contribution approval DM failed',{payment_id:p.id,message:error?.message})}
- }else if(v.status==='rejected'){
-  try{
-   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
-   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'รายการชำระเงินสมทบของท่านยังไม่ได้รับอนุมัติ กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบหมายเหตุและส่งหลักฐานใหม่',allowed_mentions:{parse:[]}});
-  }catch(error){console.error('Discord contribution rejection DM failed',{payment_id:p.id,message:error?.message})}
- }
- if(v.status==='approved'){
-  const fullName=String(member?.display_name||'สมาชิก').trim();
-  try{
-   await discordSendAutomaticNotification(env,{
-    discordCategory:'finance',
-    title:'อนุมัติรายการชำระเงินสมทบแล้ว',
-    text:'ชื่อ-สกุล: '+fullName+'\nรายการ: '+String(period?.title||'เงินสมทบสาขา')+'\nยอดที่อนุมัติ: '+formatBahtAmount(p.amount)+'\nสถานะ: ผู้ดูแลยืนยันการชำระเงินแล้ว'
-   });
-  }catch(error){console.error('Discord contribution approval announcement failed',{payment_id:p.id,message:error?.message})}
-  try{
-   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
-   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'SSFinance ยืนยันรายการชำระเงินสมทบของท่านแล้ว ('+String(period?.title||'เงินสมทบ')+').',allowed_mentions:{parse:[]}});
-  }catch(error){console.error('Discord contribution approval DM failed',{payment_id:p.id,message:error?.message})}
- }else if(v.status==='rejected'){
-  try{
-   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
-   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'รายการชำระเงินสมทบของท่านยังไม่ได้รับอนุมัติ กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบหมายเหตุและส่งหลักฐานใหม่',allowed_mentions:{parse:[]}});
-  }catch(error){console.error('Discord contribution rejection DM failed',{payment_id:p.id,message:error?.message})}
- }
- if(v.status==='approved'){
-  const fullName=String(member?.display_name||'สมาชิก').trim();
-  try{
-   await discordSendAutomaticNotification(env,{
-    discordCategory:'finance',
-    title:'อนุมัติรายการชำระเงินสมทบแล้ว',
-    text:'ชื่อ-สกุล: '+fullName+'\nรายการ: '+String(period?.title||'เงินสมทบสาขา')+'\nยอดที่อนุมัติ: '+formatBahtAmount(p.amount)+'\nสถานะ: ผู้ดูแลยืนยันการชำระเงินแล้ว'
-   });
+   await discordSendAutomaticNotification(env,{discordCategory:'finance',title:'อนุมัติรายการชำระเงินสมทบแล้ว',text:'ชื่อ-สกุล: '+fullName+'\\nสถานะ: ชำระเงินสมทบเรียบร้อยแล้ว'});
   }catch(error){console.error('Discord contribution approval announcement failed',{payment_id:p.id,message:error?.message})}
   try{
    const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
