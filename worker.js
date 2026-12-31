@@ -2143,11 +2143,16 @@ async function ensureDiscordReportPanel(env){
  if(!env.DISCORD_BOT_TOKEN||!reportChannel||!issuesChannel||!env.DISCORD_ADMIN_ROLE_ID||!env.DISCORD_PUBLIC_KEY)return {skipped:true};
  const old=await env.DB.prepare("SELECT value FROM settings WHERE key='discord_report_panel_message_id'").first();
  const oldChannel=await env.DB.prepare("SELECT value FROM settings WHERE key='discord_report_panel_channel_id'").first();
- if(old?.value&&oldChannel?.value===reportChannel)return {exists:true,message_id:old.value};
- const message=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages',{method:'POST',body:{
-  embeds:[{title:'พบปัญหาการใช้งาน SSFinance?',description:'กดปุ่ม **รายงานปัญหา** เพื่อเปิดแบบฟอร์มของ Discord โดยตรง\nรายละเอียดและรูปภาพจะถูกส่งไปยังทีม Admin ในห้องส่วนตัว',color:0x760d35,footer:{text:'SSFinance • Help Desk'}}],
-  components:[{type:1,components:[{type:2,style:1,label:'รายงานปัญหา',custom_id:'ssfinance:report:open'}]}],allowed_mentions:{parse:[]}
- }});
+ const payload={
+  embeds:[{title:'พบปัญหาการใช้งาน SSFinance?',description:'กดปุ่ม **รายงาน** เพื่อรายงานปัญหาการใช้งานระบบ หรือปัญหาอื่น ๆ\nรายละเอียดและรูปภาพจะถูกส่งไปยังทีม Admin ในห้องส่วนตัว',color:0x760d35,footer:{text:'SSFinance • Help Desk'}}],
+  components:[{type:1,components:[{type:2,style:1,label:'รายงาน',custom_id:'ssfinance:report:open'}]}],
+  allowed_mentions:{parse:[]}
+ };
+ if(old?.value&&oldChannel?.value===reportChannel){
+  const message=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages/'+encodeURIComponent(old.value),{method:'PATCH',body:payload});
+  return {updated:true,message_id:String(message.id||old.value)};
+ }
+ const message=await discordBotRequest(env,'/channels/'+encodeURIComponent(reportChannel)+'/messages',{method:'POST',body:payload});
  await env.DB.batch([
   env.DB.prepare("INSERT INTO settings(key,value) VALUES('discord_report_panel_message_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(message.id)),
   env.DB.prepare("INSERT INTO settings(key,value) VALUES('discord_report_panel_channel_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(reportChannel)
