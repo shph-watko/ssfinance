@@ -1559,7 +1559,7 @@ function withLoginCompatibility(baseHtml){
  normalized=normalized.replace(/<form\b(?=[^>]*\bid=(["'])login\1)[^>]*>/i,openTag=>{
   return openTag.replace(/\s+onsubmit=(["']).*?\1/i,'').replace(/\s+data-inline-login(?:=(["']).*?\1)?/i,'');
  });
- const script=String.raw\`<script>
+ const script=String.raw`<script>
 (function(){
  if(window.__ssFinanceLoginCompatBound)return;
  window.__ssFinanceLoginCompatBound=true;
@@ -1626,7 +1626,7 @@ function withLoginCompatibility(baseHtml){
   return false;
  },true);
 })();
-</script>\`
+</script>`;
  const passkeyLoginScript=String.raw`<script>(function(){
  const showError=(box,message)=>{if(box){box.textContent=message;box.style.display='block'}else if(window.Swal)Swal.fire({icon:'error',title:'เข้าสู่ระบบด้วย Passkey ไม่สำเร็จ',text:message,confirmButtonColor:'#760d35'})};
  document.addEventListener('click',async event=>{
