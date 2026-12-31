@@ -2273,15 +2273,18 @@ async function ensureDiscordReportPanel(env){
  ]);
  return {created:true,message_id:String(message.id)};
 }
-function discordOAuthFail(url,message){
- const target=new URL('/',url.origin);target.searchParams.set('discord_error',String(message||'Discord OAuth ไม่สำเร็จ').slice(0,240));return Response.redirect(target.toString(),303);
+function discordOAuthFail(url,message,paymentIntentHash=''){
+ const target=new URL('/',url.origin);
+ target.searchParams.set('discord_error',String(message||'Discord OAuth ไม่สำเร็จ').slice(0,240));
+ if(paymentIntentHash)target.searchParams.set('discord_payment_ref',String(paymentIntentHash));
+ return Response.redirect(target.toString(),303);
 }
 async function handleDiscordOAuthCallback(request,url,env){
  if(url.searchParams.get('error'))return discordOAuthFail(url,'คุณยกเลิกหรือไม่อนุญาตการเชื่อมต่อ Discord');
  const issuer=url.searchParams.get('iss');if(issuer!=='https://discord.com')return discordOAuthFail(url,'ไม่สามารถยืนยันผู้ให้บริการ Discord ได้');
  const code=String(url.searchParams.get('code')||''),state=String(url.searchParams.get('state')||'');
  if(!code||!state||state.length>200)return discordOAuthFail(url,'ข้อมูลยืนยัน Discord ไม่ครบถ้วน');
- const stateHash=await digest(state),stateRow=await env.DB.prepare('SELECT state_hash,user_id,flow,remember,code_verifier,expires_at FROM discord_oauth_states WHERE state_hash=?').bind(stateHash).first();
+ const stateHash=await digest(state),stateRow=await env.DB.prepare('SELECT state_hash,user_id,flow,remember,code_verifier,expires_at,replace_existing,payment_intent_hash FROM discord_oauth_states WHERE state_hash=?').bind(stateHash).first();
  await env.DB.prepare('DELETE FROM discord_oauth_states WHERE state_hash=?').bind(stateHash).run();
  if(!stateRow||Number(stateRow.expires_at)<Math.floor(Date.now()/1000))return discordOAuthFail(url,'ลิงก์ยืนยัน Discord หมดอายุ กรุณาเริ่มใหม่');
  if(!env.DISCORD_CLIENT_ID||!env.DISCORD_CLIENT_SECRET)return discordOAuthFail(url,'ยังไม่ได้ตั้งค่า Discord OAuth2 Client ID และ Client Secret');
@@ -2296,15 +2299,26 @@ async function handleDiscordOAuthCallback(request,url,env){
  const discordId=String(discordUser.id),username=String(discordUser.username||'Discord User').slice(0,100);
  if(stateRow.flow==='link'){
   const target=await env.DB.prepare('SELECT id,active FROM users WHERE id=?').bind(stateRow.user_id).first();
-  if(!target||Number(target.active)!==1)return discordOAuthFail(url,'ไม่พบบัญชี SSFinance ที่กำลังเชื่อมต่อ');
+  const paymentIntentHash=String(stateRow.payment_intent_hash||'');
+  const replaceExisting=Number(stateRow.replace_existing)===1;
+  if(!target||Number(target.active)!==1)return discordOAuthFail(url,'ไม่พบบัญชี SSFinance ที่กำลังเชื่อมต่อ',paymentIntentHash);
+  if(paymentIntentHash){
+   const intent=await env.DB.prepare("SELECT discord_user_id,status,expires_at FROM discord_payment_intents WHERE token_hash=?").bind(paymentIntentHash).first();
+   if(!intent||intent.status!=='open'||Number(intent.expires_at)<=Math.floor(Date.now()/1000))return discordOAuthFail(url,'คำขอชำระเงินหมดอายุแล้ว กรุณาเริ่มรายการใหม่จาก Discord',paymentIntentHash);
+   if(String(intent.discord_user_id)!==discordId)return discordOAuthFail(url,'บัญชี Discord ที่เลือกไม่ตรงกับบัญชีต้นทางของรายการนี้ กรุณาเลือกบัญชี Discord ที่กดปุ่มชำระเงิน',paymentIntentHash);
+  }
   const rows=(await env.DB.prepare('SELECT user_id,discord_user_id FROM user_discord_accounts WHERE user_id=? OR discord_user_id=?').bind(target.id,discordId).all()).results||[];
   const sameUser=rows.find(x=>x.user_id===target.id),sameDiscord=rows.find(x=>x.discord_user_id===discordId);
-  if(sameDiscord&&sameDiscord.user_id!==target.id)return discordOAuthFail(url,'บัญชี Discord นี้เชื่อมต่อกับบัญชี SSFinance อื่นแล้ว');
-  if(sameUser&&sameUser.discord_user_id!==discordId)return discordOAuthFail(url,'บัญชี SSFinance นี้เชื่อมต่อกับ Discord อื่นอยู่แล้ว กรุณายกเลิกการเชื่อมต่อเดิมก่อน');
+  if(sameDiscord&&sameDiscord.user_id!==target.id)return discordOAuthFail(url,'บัญชี Discord นี้เชื่อมต่อกับบัญชี SSFinance อื่นแล้ว ไม่สามารถนำมาแทนบัญชีนี้ได้',paymentIntentHash);
+  if(sameUser&&sameUser.discord_user_id!==discordId&&!replaceExisting)return discordOAuthFail(url,'บัญชี SSFinance นี้เชื่อมต่อกับ Discord อื่นอยู่แล้ว กรุณาเลือกเปลี่ยนบัญชีที่เชื่อมต่อ',paymentIntentHash);
+  const previousDiscordId=sameUser?.discord_user_id||'';
   await env.DB.prepare('INSERT INTO user_discord_accounts(user_id,discord_user_id,username,global_name,avatar) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET discord_user_id=excluded.discord_user_id,username=excluded.username,global_name=excluded.global_name,avatar=excluded.avatar,linked_at=CURRENT_TIMESTAMP')
    .bind(target.id,discordId,username,String(discordUser.global_name||''),String(discordUser.avatar||'')).run();
-  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),target.id,'link','discord_account',target.id,JSON.stringify({discord_user_id:discordId})).run();
-  const targetUrl=new URL('/',url.origin);targetUrl.searchParams.set('discord_link','success');return Response.redirect(targetUrl.toString(),303);
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),target.id,previousDiscordId&&previousDiscordId!==discordId?'replace_link':'link','discord_account',target.id,JSON.stringify({discord_user_id:discordId,previous_discord_user_id:previousDiscordId||null,payment_flow:!!paymentIntentHash})).run();
+  const targetUrl=new URL('/',url.origin);
+  if(paymentIntentHash)targetUrl.searchParams.set('discord_payment_ref',paymentIntentHash);
+  else targetUrl.searchParams.set('discord_link','success');
+  return Response.redirect(targetUrl.toString(),303);
  }
  const user=await env.DB.prepare('SELECT u.* FROM user_discord_accounts d JOIN users u ON u.id=d.user_id WHERE d.discord_user_id=? AND u.active=1').bind(discordId).first();
  if(!user)return discordOAuthFail(url,'ยังไม่พบบัญชี SSFinance ที่เชื่อมต่อกับ Discord นี้ กรุณาเข้าสู่ระบบด้วยบัญชีเดิมแล้วเชื่อมต่อ Discord ก่อน');
@@ -2940,11 +2954,20 @@ if(url.pathname==='/api/discord/oauth/start'&&request.method==='GET'){
  if(!['login','link'].includes(mode))return json({message:'ประเภทการเชื่อมต่อไม่ถูกต้อง'},400);
  if(!env.DISCORD_CLIENT_ID||!env.DISCORD_CLIENT_SECRET)return discordOAuthFail(url,'ยังไม่ได้ตั้งค่า Discord OAuth2 ใน Cloudflare Worker');
  let linkedUser=null;if(mode==='link'){linkedUser=await userFor(request,env);if(!linkedUser)return json({message:'กรุณาเข้าสู่ระบบก่อนเชื่อมต่อบัญชี Discord'},401)}
+ const paymentIntentHash=String(url.searchParams.get('payment_ref')||'').trim();
+ const replaceExisting=url.searchParams.get('replace')==='1';
+ if((paymentIntentHash&&!/^[a-f0-9]{64}$/i.test(paymentIntentHash))||(replaceExisting&&!paymentIntentHash))return json({message:'ข้อมูลคำขอเชื่อมต่อบัญชีไม่ถูกต้อง'},400);
+ if(paymentIntentHash){
+  if(mode!=='link')return json({message:'การเชื่อมบัญชีสำหรับชำระเงินต้องเข้าสู่ระบบก่อน'},400);
+  const intent=await env.DB.prepare("SELECT token_hash,status,expires_at FROM discord_payment_intents WHERE token_hash=?").bind(paymentIntentHash).first();
+  if(!intent||intent.status!=='open'||Number(intent.expires_at)<=Math.floor(Date.now()/1000))return json({message:'คำขอชำระเงินหมดอายุแล้ว กรุณากลับไปกดปุ่มชำระเงินใน Discord อีกครั้ง'},410);
+ }
  const state=crypto.randomUUID()+crypto.randomUUID(),verifier=discordBase64Url(crypto.getRandomValues(new Uint8Array(32)));
  const challenge=discordBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
  const expires=Math.floor(Date.now()/1000)+600;
  await env.DB.prepare('DELETE FROM discord_oauth_states WHERE expires_at<=?').bind(Math.floor(Date.now()/1000)).run();
- await env.DB.prepare('INSERT INTO discord_oauth_states(state_hash,user_id,flow,remember,code_verifier,expires_at) VALUES(?,?,?,?,?,?)').bind(await digest(state),linkedUser?.id||null,mode,url.searchParams.get('remember')==='1'?1:0,verifier,expires).run();
+ await env.DB.prepare('INSERT INTO discord_oauth_states(state_hash,user_id,flow,remember,code_verifier,expires_at,replace_existing,payment_intent_hash) VALUES(?,?,?,?,?,?,?,?)')
+  .bind(await digest(state),linkedUser?.id||null,mode,url.searchParams.get('remember')==='1'?1:0,verifier,expires,replaceExisting?1:0,paymentIntentHash||null).run();
  const redirectUri=url.origin+'/api/discord/oauth/callback',authorize=new URL('https://discord.com/oauth2/authorize');
  authorize.searchParams.set('client_id',String(env.DISCORD_CLIENT_ID));authorize.searchParams.set('response_type','code');authorize.searchParams.set('redirect_uri',redirectUri);authorize.searchParams.set('scope','identify');authorize.searchParams.set('state',state);authorize.searchParams.set('code_challenge',challenge);authorize.searchParams.set('code_challenge_method','S256');
  return Response.redirect(authorize.toString(),302);
