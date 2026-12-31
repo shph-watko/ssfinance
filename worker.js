@@ -3760,12 +3760,22 @@ if(url.pathname==='/api/push/public-key'&&request.method==='GET'){
   }
   await env.DB.prepare('INSERT INTO web_push_notifications(id,title,body,image_url,target_url,image_key,created_by,sent_count,audience_roles,failed_count) VALUES(?,?,?,?,?,?,?,0,?,0)').bind(id,title,body,imageKey?url.origin+'/api/web-push/image?id='+encodeURIComponent(id):null,targetUrl,imageKey,u.id,JSON.stringify(audienceRoles)).run();
   const payload={title,body,url:targetUrl,tag:'ssfinance-manual-'+id,...(imageKey?{image:url.origin+'/api/web-push/image?id='+encodeURIComponent(id)}:{})};
-  const delivery=await sendWebPushToAll(env,payload,audienceRoles.length?audienceRoles:null);
-  const emailRequested=String(form.get('send_email')||'')==='1';let emailDelivery={sent:0,failed:0,skipped:0};if(emailRequested){const targetRows=audienceRoles.length?await env.DB.prepare('SELECT id FROM users WHERE active=1 AND role IN ('+audienceRoles.map(()=>'?').join(',')+')').bind(...audienceRoles).all():await env.DB.prepare('SELECT id FROM users WHERE active=1').all();emailDelivery=await sendEmailToUserIds(env,(targetRows.results||[]).map(x=>x.id),title,body)}
-  await env.DB.prepare('UPDATE web_push_notifications SET sent_count=?,failed_count=? WHERE id=?').bind(delivery.sent,delivery.failed,id).run();
-  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','web_push_notification',id,JSON.stringify({title,target_url:targetUrl,sent:delivery.sent,failed:delivery.failed,email_sent:emailDelivery.sent,email_failed:emailDelivery.failed})).run();
-  return json({ok:true,id,sent:delivery.sent,failed:delivery.failed,total:delivery.total,email_sent:emailDelivery.sent,email_failed:emailDelivery.failed,message:delivery.total?'ส่งการแจ้งเตือนแล้ว':'ยังไม่มีอุปกรณ์ที่สมัครรับ Web Push'});
- }
+  let delivery={sent:0,failed:0,total:0,expired:0,errors:[]};
+  try{delivery=await sendWebPushToAll(env,payload,audienceRoles.length?audienceRoles:null)}
+  catch(error){const reason=String(error?.message||error||'Web Push delivery failed').slice(0,300);delivery={sent:0,failed:1,total:0,expired:0,errors:[reason]};console.error('Saved Web Push announcement but delivery failed',{id,message:reason})}
+  const emailRequested=String(form.get('send_email')||'')==='1';
+  let emailDelivery={sent:0,failed:0,skipped:0,available:true,errors:[]};
+  if(emailRequested){
+   try{
+    const targetRows=audienceRoles.length?await env.DB.prepare('SELECT id FROM users WHERE active=1 AND role IN ('+audienceRoles.map(()=>'?').join(',')+')').bind(...audienceRoles).all():await env.DB.prepare('SELECT id FROM users WHERE active=1').all();
+    emailDelivery=await sendEmailToUserIds(env,(targetRows.results||[]).map(x=>x.id),title,body);
+   }catch(error){const reason=String(error?.message||error||'Email delivery failed').slice(0,300);emailDelivery={sent:0,failed:1,skipped:0,available:true,errors:[reason]};console.error('Saved Web Push announcement but email delivery failed',{id,message:reason})}
+  }
+  try{await env.DB.prepare('UPDATE web_push_notifications SET sent_count=?,failed_count=? WHERE id=?').bind(delivery.sent||0,delivery.failed||0,id).run()}
+  catch(error){console.error('Web Push announcement delivery counter update failed',{id,message:error?.message||String(error)})}
+  try{await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','web_push_notification',id,JSON.stringify({title,target_url:targetUrl,sent:delivery.sent,failed:delivery.failed,email_sent:emailDelivery.sent,email_failed:emailDelivery.failed})).run()}
+  catch(error){console.error('Web Push announcement audit failed',{id,message:error?.message||String(error)})}
+  return json({ok:true,id,sent:delivery.sent||0,failed:delivery.failed||0,total:delivery.total||0,email_sent:emailDelivery.sent||0,email_failed:emailDelivery.failed||0,email_error:emailDelivery.errors?.[0]||null,delivery_errors:delivery.errors||[],message:delivery.total?'บันทึกและส่งการแจ้งเตือนแล้ว':'บันทึกการแจ้งเตือนแล้ว แต่ยังไม่มีอุปกรณ์ที่สมัครรับ Web Push'});
  if(url.pathname==='/api/releases/status'&&request.method==='GET')return json(await releaseStatus(env,u));
 if(url.pathname==='/api/releases/apply'&&request.method==='POST'){
  const values=await request.json().catch(()=>({})),version=String(values.version||''),state=await releaseStatus(env,u);
@@ -4008,8 +4018,18 @@ if(url.pathname==='/api/announcements'&&request.method==='POST'){
  if(attachment&&typeof attachment.stream==='function'&&attachment.size>0){if(attachment.size>10*1024*1024)return json({message:'ไฟล์แนบต้องไม่เกิน 10 MB'},400);const ext=(String(attachment.name||'file').split('.').pop()||'file').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8);attachmentKey='announcements/'+id+'/attachment.'+(ext||'file');attachmentName=String(attachment.name||'ไฟล์แนบ').slice(0,180);attachmentType=attachment.type||'application/octet-stream';await env.FILES.put(attachmentKey,attachment.stream(),{httpMetadata:{contentType:attachmentType}})}
  await env.DB.prepare('INSERT INTO system_announcements(id,title,body,button_label,button_type,button_target,image_key,image_type,attachment_key,attachment_name,attachment_type,active,created_by,published_at,audience_type,audience_roles) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,CURRENT_TIMESTAMP,?,?)').bind(id,title,body,buttonLabel||null,buttonType,buttonTarget||null,imageKey,imageType,attachmentKey,attachmentName,attachmentType,u.id,audienceType,JSON.stringify(audienceRoles)).run();
  for(const recipientId of audienceUserIds)await env.DB.prepare('INSERT INTO announcement_recipients(announcement_id,user_id) VALUES(?,?)').bind(id,recipientId).run();
- let emailDelivery={sent:0,failed:0,skipped:0};if(sendEmail){let targetIds=audienceUserIds;if(audienceType==='all'){const allUsers=await env.DB.prepare('SELECT id FROM users WHERE active=1').all();targetIds=(allUsers.results||[]).map(x=>x.id)}else if(audienceType==='roles'){const roleUsers=await env.DB.prepare('SELECT id FROM users WHERE active=1 AND role IN ('+audienceRoles.map(()=>'?').join(',')+')').bind(...audienceRoles).all();targetIds=(roleUsers.results||[]).map(x=>x.id)}emailDelivery=await sendEmailToUserIds(env,targetIds,title,body)}
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','announcement',id,JSON.stringify({title,button_type:buttonType,audience_type:audienceType,audience_roles:audienceRoles,recipient_count:audienceUserIds.length,email_requested:sendEmail,email_sent:emailDelivery.sent,email_failed:emailDelivery.failed})).run();return json({ok:true,id,email_sent:emailDelivery.sent,email_failed:emailDelivery.failed});
+ let emailDelivery={sent:0,failed:0,skipped:0,available:true,errors:[]};
+  if(sendEmail){
+   try{
+    let targetIds=audienceUserIds;
+    if(audienceType==='all'){const allUsers=await env.DB.prepare('SELECT id FROM users WHERE active=1').all();targetIds=(allUsers.results||[]).map(x=>x.id)}
+    else if(audienceType==='roles'){const roleUsers=await env.DB.prepare('SELECT id FROM users WHERE active=1 AND role IN ('+audienceRoles.map(()=>'?').join(',')+')').bind(...audienceRoles).all();targetIds=(roleUsers.results||[]).map(x=>x.id)}
+    emailDelivery=await sendEmailToUserIds(env,targetIds,title,body);
+   }catch(error){const reason=String(error?.message||error||'Email delivery failed').slice(0,300);emailDelivery={sent:0,failed:1,skipped:0,available:true,errors:[reason]};console.error('Announcement saved but email delivery failed',{id,message:reason})}
+  }
+  try{await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'publish','announcement',id,JSON.stringify({title,button_type:buttonType,audience_type:audienceType,audience_roles:audienceRoles,recipient_count:audienceUserIds.length,email_requested:sendEmail,email_sent:emailDelivery.sent,email_failed:emailDelivery.failed,email_error:emailDelivery.errors?.[0]||null})).run()}
+  catch(error){console.error('Announcement publication audit failed',{id,message:error?.message||String(error)})}
+  return json({ok:true,id,email_sent:emailDelivery.sent||0,email_failed:emailDelivery.failed||0,email_error:emailDelivery.errors?.[0]||null});
 }
 const announcementFileMatch=url.pathname.match(/^\/api\/announcements\/file\/([a-f0-9-]+)$/i);
 if(announcementFileMatch&&request.method==='GET'){
@@ -4628,7 +4648,7 @@ if(url.pathname==='/api/projects'&&request.method==='POST'){
  const v=await request.json(),budget=Math.round(Number(v.budget_amount)*100);if(!v.name||!Number.isSafeInteger(budget)||budget<0)return json({message:'กรุณาตรวจสอบข้อมูลงบประมาณ'},400);
  const id=crypto.randomUUID();await env.DB.prepare('INSERT INTO projects(id,name,description,budget_amount,owner_id,start_date,end_date) VALUES(?,?,?,?,?,?,?)').bind(id,String(v.name).trim(),String(v.description||''),budget,u.id,v.start_date||null,v.end_date||null).run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','project',id).run();
- await notifyAllChannels(env,ctx,{mode:'text',discordCategory:'system',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'},{title:'มีโครงการและกิจกรรมใหม่: '+String(v.name).trim(),body:String(v.description||'').trim()||'มีโครงการหรือกิจกรรมใหม่ในระบบ SSFinance กรุณาเข้าสู่ระบบเพื่อดูรายละเอียด',url:'/?view=projects',tag:'ssfinance-project-'+crypto.randomUUID()});
+ try{await notifyAllChannels(env,ctx,{mode:'text',discordCategory:'system',title:'มีโครงการและกิจกรรมใหม่',text:'*SSFinance | แจ้งข่าวสารสาขา*\nเพิ่มโครงการ/กิจกรรมใหม่: '+String(v.name).trim()+'\nรายละเอียด: '+(String(v.description||'').trim()||'ติดตามรายละเอียดเพิ่มเติมในระบบ SSFinance')+'\nกรุณาเข้าสู่ระบบเพื่อดูข้อมูลโครงการและกิจกรรม'},{title:'มีโครงการและกิจกรรมใหม่: '+String(v.name).trim(),body:String(v.description||'').trim()||'มีโครงการหรือกิจกรรมใหม่ในระบบ SSFinance กรุณาเข้าสู่ระบบเพื่อดูรายละเอียด',url:'/?view=projects',tag:'ssfinance-project-'+crypto.randomUUID()})}catch(error){console.error('Project saved but notification scheduling failed',{id,message:error?.message||String(error)})}
  return json({ok:true,id});
 }
 if(url.pathname==='/api/documents'&&request.method==='GET'){
