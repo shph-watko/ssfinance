@@ -3776,6 +3776,7 @@ if(url.pathname==='/api/push/public-key'&&request.method==='GET'){
   try{await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'send','web_push_notification',id,JSON.stringify({title,target_url:targetUrl,sent:delivery.sent,failed:delivery.failed,email_sent:emailDelivery.sent,email_failed:emailDelivery.failed})).run()}
   catch(error){console.error('Web Push announcement audit failed',{id,message:error?.message||String(error)})}
   return json({ok:true,id,sent:delivery.sent||0,failed:delivery.failed||0,total:delivery.total||0,email_sent:emailDelivery.sent||0,email_failed:emailDelivery.failed||0,email_error:emailDelivery.errors?.[0]||null,delivery_errors:delivery.errors||[],message:delivery.total?'บันทึกและส่งการแจ้งเตือนแล้ว':'บันทึกการแจ้งเตือนแล้ว แต่ยังไม่มีอุปกรณ์ที่สมัครรับ Web Push'});
+ }
  if(url.pathname==='/api/releases/status'&&request.method==='GET')return json(await releaseStatus(env,u));
 if(url.pathname==='/api/releases/apply'&&request.method==='POST'){
  const values=await request.json().catch(()=>({})),version=String(values.version||''),state=await releaseStatus(env,u);
