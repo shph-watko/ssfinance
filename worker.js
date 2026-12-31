@@ -3930,8 +3930,16 @@ if(url.pathname==='/api/contributions/payment'&&request.method==='DELETE'){
 }
 
 if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
- const form=await request.formData(),periodId=String(form.get('period_id')||''),file=form.get('proof');
+ const form=await request.formData(),periodId=String(form.get('period_id')||''),file=form.get('proof'),discordIntentHash=String(form.get('discord_intent_hash')||'').trim();
  if(!periodId||!file||typeof file.stream!=='function'||file.size<=0||file.size>10*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))return json({message:'กรุณาเลือกรอบเงินสมทบและแนบหลักฐาน JPG, PNG หรือ PDF ไม่เกิน 10 MB'},400);
+ let discordIntent=null;
+ if(discordIntentHash){
+  if(!/^[a-f0-9]{64}$/i.test(discordIntentHash))return json({message:'รหัสคำขอชำระเงินไม่ถูกต้อง'},400);
+  discordIntent=await env.DB.prepare("SELECT token_hash,discord_user_id,status,expires_at,user_id FROM discord_payment_intents WHERE token_hash=?").bind(discordIntentHash).first();
+  if(!discordIntent||discordIntent.status!=='open'||Number(discordIntent.expires_at)<=Math.floor(Date.now()/1000)||discordIntent.user_id!==u.id)return json({message:'คำขอชำระเงินหมดอายุหรือไม่ตรงกับบัญชี SSFinance กรุณาเริ่มรายการใหม่จาก Discord'},409);
+  const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(u.id).first();
+  if(!linked||String(linked.discord_user_id)!==String(discordIntent.discord_user_id))return json({message:'บัญชี Discord ที่เชื่อมไว้ไม่ตรงกับบัญชีต้นทาง กรุณาตรวจสอบการเชื่อมต่ออีกครั้ง'},403);
+ }
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(periodId).first();if(!period)return json({message:'ไม่พบรอบเงินสมทบ'},404);
  const excluded=await env.DB.prepare('SELECT 1 FROM contribution_period_exclusions WHERE period_id=? AND user_id=?').bind(periodId,u.id).first();if(excluded)return json({message:'รอบเงินสมทบนี้ถูกลบออกจากยอดที่ต้องชำระแล้ว'},409);
  const configured=await env.DB.prepare("SELECT a.id FROM bank_accounts a JOIN settings s ON s.value=a.id WHERE s.key='contribution_bank_account_id' AND a.active=1").first();if(!configured)return json({message:'ผู้ดูแลระบบยังไม่ได้กำหนดบัญชีรับโอนเงินสมทบ'},409);
@@ -3941,12 +3949,27 @@ if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
  if(!Number.isSafeInteger(amount)||amount<=0)return json({message:'ไม่มียอดเงินที่ต้องชำระเพิ่มเติมในรอบนี้'},409);
  const id=crypto.randomUUID(),ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'pdf',key='contributions/'+new Date().getFullYear()+'/'+id+'.'+ext;
  await env.FILES.put(key,file.stream(),{httpMetadata:{contentType:file.type}});
- try{await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status) VALUES(?,?,?,?,?,?)').bind(id,periodId,u.id,amount,key,'pending').run()}
- catch(error){try{await env.FILES.delete(key)}catch(_){}throw error}
+ try{
+  if(discordIntentHash){
+   const results=await env.DB.batch([
+    env.DB.prepare("INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status,discord_intent_hash) SELECT ?,?,?,?,?,'pending',? WHERE EXISTS(SELECT 1 FROM discord_payment_intents WHERE token_hash=? AND status='open' AND expires_at>?)")
+     .bind(id,periodId,u.id,amount,key,discordIntentHash,discordIntentHash,Math.floor(Date.now()/1000)),
+    env.DB.prepare("UPDATE discord_payment_intents SET status='submitted',user_id=?,period_id=?,payment_id=?,submitted_at=datetime('now','+7 hours'),updated_at=CURRENT_TIMESTAMP WHERE token_hash=? AND status='open' AND expires_at>? AND user_id=?")
+     .bind(u.id,periodId,id,discordIntentHash,Math.floor(Date.now()/1000),u.id)
+   ]);
+   if((results[0]?.meta?.changes||0)!==1||(results[1]?.meta?.changes||0)!==1)throw new Error('คำขอชำระเงินนี้ถูกใช้ไปแล้วหรือหมดอายุ กรุณาเริ่มรายการใหม่จาก Discord');
+  }else{
+   await env.DB.prepare('INSERT INTO contribution_payments(id,period_id,user_id,amount,proof_key,status) VALUES(?,?,?,?,?,?)').bind(id,periodId,u.id,amount,key,'pending').run();
+  }
+ }catch(error){try{await env.FILES.delete(key)}catch(_){}if(/unique|constraint|ใช้ไปแล้ว|หมดอายุ/.test(String(error?.message||'')))return json({message:'คำขอชำระเงินนี้ถูกใช้ไปแล้วหรือหมดอายุ กรุณาเริ่มรายการใหม่จาก Discord'},409);throw error}
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีรายการเงินสมทบส่งตรวจสอบ','มีสมาชิกส่งรายการชำระเงินสมทบ').run();
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id,JSON.stringify({period_id:periodId,amount,fee_due_at_submission:debt.feeDue})).run();
- const member=await env.DB.prepare('SELECT display_name FROM users WHERE id=?').bind(u.id).first();
- return json({ok:true,id,amount});
+ await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id,JSON.stringify({period_id:periodId,amount,fee_due_at_submission:debt.feeDue,source:discordIntentHash?'discord':'web'})).run();
+ let discordDelivery=null;
+ if(discordIntentHash){
+  const delivered=await discordDeliverPaymentIntentResult(env,discordIntentHash,'ท่านส่งรายการชำระเงินสำเร็จ รอการตรวจสอบ');
+  discordDelivery=delivered.method;
+ }
+ return json({ok:true,id,amount,discord_delivery:discordDelivery});
 }
 const contributionProof=url.pathname.match(/^\/api\/contributions\/proof\/([a-f0-9-]+)$/i);
 if(contributionProof&&request.method==='GET'){
