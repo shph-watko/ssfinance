@@ -4022,6 +4022,25 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'หลักฐานเงินสมทบต้องแก้ไข','เหรัญญิกไม่อนุมัติหลักฐานเงินสมทบ'+(v.note?' เนื่องจาก: '+String(v.note).trim():'' )+' กรุณาตรวจสอบและส่งหลักฐานใหม่').run();
  }
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status,note:String(v.note||''),user_id:p.user_id,amount:p.amount,remaining_due:debt?.totalDue??null,fee_due:debt?.feeDue??null,settled:debt?.settled??false})).run();
+ if(v.status==='approved'){
+  const fullName=String(member?.display_name||'สมาชิก').trim();
+  try{
+   await discordSendAutomaticNotification(env,{
+    discordCategory:'finance',
+    title:'อนุมัติรายการชำระเงินสมทบแล้ว',
+    text:'ชื่อ-สกุล: '+fullName+'\nรายการ: '+String(period?.title||'เงินสมทบสาขา')+'\nยอดที่อนุมัติ: '+formatBahtAmount(p.amount)+'\nสถานะ: ผู้ดูแลยืนยันการชำระเงินแล้ว'
+   });
+  }catch(error){console.error('Discord contribution approval announcement failed',{payment_id:p.id,message:error?.message})}
+  try{
+   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
+   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'SSFinance ยืนยันรายการชำระเงินสมทบของท่านแล้ว ('+String(period?.title||'เงินสมทบ')+').',allowed_mentions:{parse:[]}});
+  }catch(error){console.error('Discord contribution approval DM failed',{payment_id:p.id,message:error?.message})}
+ }else if(v.status==='rejected'){
+  try{
+   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
+   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'รายการชำระเงินสมทบของท่านยังไม่ได้รับอนุมัติ กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบหมายเหตุและส่งหลักฐานใหม่',allowed_mentions:{parse:[]}});
+  }catch(error){console.error('Discord contribution rejection DM failed',{payment_id:p.id,message:error?.message})}
+ }
  return json({ok:true,settled:!!debt?.settled,remaining_due:debt?.totalDue??null});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
