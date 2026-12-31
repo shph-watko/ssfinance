@@ -2429,17 +2429,27 @@ async function handleDiscordOAuthCallback(request,url,env){
   else targetUrl.searchParams.set('discord_link','success');
   return Response.redirect(targetUrl.toString(),303);
  }
+ const paymentIntentHash=String(stateRow.payment_intent_hash||'');
  const user=await env.DB.prepare('SELECT u.* FROM user_discord_accounts d JOIN users u ON u.id=d.user_id WHERE d.discord_user_id=? AND u.active=1').bind(discordId).first();
- if(!user)return discordOAuthFail(url,'ยังไม่พบบัญชี SSFinance ที่เชื่อมต่อกับ Discord นี้ กรุณาเข้าสู่ระบบด้วยบัญชีเดิมแล้วเชื่อมต่อ Discord ก่อน');
+ if(!user)return discordOAuthFail(url,'ยังไม่พบบัญชี SSFinance ที่เชื่อมต่อกับ Discord นี้ กรุณาเข้าสู่ระบบด้วยบัญชีเดิมแล้วเชื่อมต่อ Discord ก่อน',paymentIntentHash);
+ if(paymentIntentHash){
+  const intent=await env.DB.prepare("SELECT discord_user_id,status,expires_at,user_id FROM discord_payment_intents WHERE token_hash=?").bind(paymentIntentHash).first();
+  if(!intent||intent.status!=='open'||Number(intent.expires_at)<=Math.floor(Date.now()/1000))return discordOAuthFail(url,'คำขอชำระเงินหมดอายุแล้ว กรุณาเริ่มรายการใหม่จาก Discord',paymentIntentHash);
+  if(String(intent.discord_user_id)!==discordId)return discordOAuthFail(url,'บัญชี Discord ที่ใช้เข้าสู่ระบบไม่ตรงกับบัญชีต้นทางของรายการชำระเงิน',paymentIntentHash);
+  if(intent.user_id&&intent.user_id!==user.id)return discordOAuthFail(url,'คำขอชำระเงินนี้ถูกเปิดด้วยบัญชี SSFinance อื่นแล้ว',paymentIntentHash);
+  const claimed=await env.DB.prepare("UPDATE discord_payment_intents SET user_id=COALESCE(user_id,?),updated_at=CURRENT_TIMESTAMP WHERE token_hash=? AND status='open' AND (user_id IS NULL OR user_id=?)").bind(user.id,paymentIntentHash,user.id).run();
+  if((claimed.meta?.changes||0)!==1)return discordOAuthFail(url,'คำขอชำระเงินนี้ถูกผูกกับบัญชีอื่นแล้ว',paymentIntentHash);
+ }
  const factor=await env.DB.prepare('SELECT totp_enabled,totp_secret_enc FROM user_security_settings WHERE user_id=?').bind(user.id).first();
  if(Number(factor?.totp_enabled)===1&&factor?.totp_secret_enc){
   const challengeToken=crypto.randomUUID()+crypto.randomUUID(),expires=Math.floor(Date.now()/1000)+300;
   await env.DB.prepare('DELETE FROM login_2fa_challenges WHERE user_id=?').bind(user.id).run();
   await env.DB.prepare('INSERT INTO login_2fa_challenges(token_hash,user_id,remember,expires_at) VALUES(?,?,?,?)').bind(await digest(challengeToken),user.id,Number(stateRow.remember)===1?1:0,expires).run();
-  const targetUrl=new URL('/',url.origin);targetUrl.searchParams.set('discord_2fa',challengeToken);return Response.redirect(targetUrl.toString(),303);
+  const targetUrl=new URL('/',url.origin);targetUrl.searchParams.set('discord_2fa',challengeToken);if(paymentIntentHash)targetUrl.searchParams.set('discord_payment_ref',paymentIntentHash);return Response.redirect(targetUrl.toString(),303);
  }
  const session=await createLoginSessionResponse(env,user,Number(stateRow.remember)===1),headers=new Headers(session.headers);
- headers.set('Location','/?login=success');headers.set('Cache-Control','no-store');return new Response(null,{status:303,headers});
+ const targetUrl=new URL('/',url.origin);targetUrl.searchParams.set('login','success');if(paymentIntentHash)targetUrl.searchParams.set('discord_payment_ref',paymentIntentHash);
+ headers.set('Location',targetUrl.toString());headers.set('Cache-Control','no-store');return new Response(null,{status:303,headers});
 }
 
 const YEAR_DATA_TABLES=['bank_accounts','projects','contribution_periods','contribution_period_exclusions','transactions','contribution_payments','reimbursement_requests','reimbursement_approvals','documents','notifications','audit_logs','file_attachments'];
