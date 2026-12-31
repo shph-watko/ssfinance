@@ -3227,12 +3227,14 @@ if(url.pathname==='/setup'&&request.method==='GET')return new Response("<!doctyp
  const body=[
   'User-agent: *',
   'Allow: /about',
+  'Allow: /sitemap.xml',
   'Allow: /termsofservice',
   'Allow: /privacypolicy',
   'Allow: /support',
   'Disallow: /api/',
   'Disallow: /setup',
   'Disallow: /developer/',
+  'Disallow: /cdn-cgi/',
   'Sitemap: '+url.origin+'/sitemap.xml'
  ].join('\n')+'\n';
  return new Response(body,{headers:{'content-type':'text/plain; charset=utf-8','cache-control':'public, max-age=3600','x-content-type-options':'nosniff'}});
