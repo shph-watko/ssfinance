@@ -2327,8 +2327,9 @@ async function handleDiscordOAuthCallback(request,url,env){
   const replaceExisting=Number(stateRow.replace_existing)===1;
   if(!target||Number(target.active)!==1)return discordOAuthFail(url,'ไม่พบบัญชี SSFinance ที่กำลังเชื่อมต่อ',paymentIntentHash);
   if(paymentIntentHash){
-   const intent=await env.DB.prepare("SELECT discord_user_id,status,expires_at FROM discord_payment_intents WHERE token_hash=?").bind(paymentIntentHash).first();
+   const intent=await env.DB.prepare("SELECT discord_user_id,status,expires_at,user_id FROM discord_payment_intents WHERE token_hash=?").bind(paymentIntentHash).first();
    if(!intent||intent.status!=='open'||Number(intent.expires_at)<=Math.floor(Date.now()/1000))return discordOAuthFail(url,'คำขอชำระเงินหมดอายุแล้ว กรุณาเริ่มรายการใหม่จาก Discord',paymentIntentHash);
+   if(intent.user_id!==target.id)return discordOAuthFail(url,'คำขอชำระเงินนี้ไม่ตรงกับบัญชี SSFinance ที่กำลังเชื่อมต่อ',paymentIntentHash);
    if(String(intent.discord_user_id)!==discordId)return discordOAuthFail(url,'บัญชี Discord ที่เลือกไม่ตรงกับบัญชีต้นทางของรายการนี้ กรุณาเลือกบัญชี Discord ที่กดปุ่มชำระเงิน',paymentIntentHash);
   }
   const rows=(await env.DB.prepare('SELECT user_id,discord_user_id FROM user_discord_accounts WHERE user_id=? OR discord_user_id=?').bind(target.id,discordId).all()).results||[];
@@ -2983,8 +2984,11 @@ if(url.pathname==='/api/discord/oauth/start'&&request.method==='GET'){
  if((paymentIntentHash&&!/^[a-f0-9]{64}$/i.test(paymentIntentHash))||(replaceExisting&&!paymentIntentHash))return json({message:'ข้อมูลคำขอเชื่อมต่อบัญชีไม่ถูกต้อง'},400);
  if(paymentIntentHash){
   if(mode!=='link')return json({message:'การเชื่อมบัญชีสำหรับชำระเงินต้องเข้าสู่ระบบก่อน'},400);
-  const intent=await env.DB.prepare("SELECT token_hash,status,expires_at FROM discord_payment_intents WHERE token_hash=?").bind(paymentIntentHash).first();
+  const intent=await env.DB.prepare("SELECT token_hash,status,expires_at,user_id FROM discord_payment_intents WHERE token_hash=?").bind(paymentIntentHash).first();
   if(!intent||intent.status!=='open'||Number(intent.expires_at)<=Math.floor(Date.now()/1000))return json({message:'คำขอชำระเงินหมดอายุแล้ว กรุณากลับไปกดปุ่มชำระเงินใน Discord อีกครั้ง'},410);
+  if(intent.user_id&&intent.user_id!==linkedUser.id)return json({message:'คำขอชำระเงินนี้ถูกเปิดด้วยบัญชี SSFinance อื่นแล้ว'},403);
+  const claimed=await env.DB.prepare("UPDATE discord_payment_intents SET user_id=COALESCE(user_id,?),updated_at=CURRENT_TIMESTAMP WHERE token_hash=? AND status='open' AND (user_id IS NULL OR user_id=?)").bind(linkedUser.id,paymentIntentHash,linkedUser.id).run();
+  if((claimed.meta?.changes||0)!==1)return json({message:'คำขอชำระเงินนี้ถูกผูกกับบัญชีอื่นแล้ว'},403);
  }
  const state=crypto.randomUUID()+crypto.randomUUID(),verifier=discordBase64Url(crypto.getRandomValues(new Uint8Array(32)));
  const challenge=discordBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
