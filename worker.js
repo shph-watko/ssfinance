@@ -2329,7 +2329,7 @@ async function discordSendContributionReminders(env,people,runKey,slot,source='a
     const principal=list.reduce((sum,x)=>sum+Number(x.principal_due||0),0);
     const fees=list.reduce((sum,x)=>sum+Number(x.fee_due||0),0);
     const total=list.reduce((sum,x)=>sum+Number(x.total_due||0),0);
-    const summaryDescription='ระบบพบสมาชิกค้างชำระ '+list.length+' คน\\nเงินสมทบคงค้าง '+formatBahtAmount(principal)+'\\nค่าปรับสะสม '+formatBahtAmount(fees)+'\\nยอดรวมที่ต้องชำระ '+formatBahtAmount(total)+'\\nรอบการแจ้งเตือน '+String(slot||'-');
+    const summaryDescription='ระบบพบสมาชิกค้างชำระ '+list.length+' คน\nเงินสมทบคงค้าง '+formatBahtAmount(principal)+'\nค่าปรับสะสม '+formatBahtAmount(fees)+'\nยอดรวมที่ต้องชำระ '+formatBahtAmount(total)+'\nรอบการแจ้งเตือน '+String(slot||'-');
     await discordBotRequestWithRetry(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{
      method:'POST',
      body:{embeds:[{title,description:summaryDescription,color:0x760d35,footer:{text:'SSFinance • รายงานแจ้งเตือนเงินสมทบ'},timestamp:new Date().toISOString()}],components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}}
@@ -2338,13 +2338,13 @@ async function discordSendContributionReminders(env,people,runKey,slot,source='a
     for(const person of list){
      const detail=(person.periods||[]).map(period=>{
       return '• '+String(period.title||'รอบเงินสมทบ')+' | เงินสมทบ '+formatBahtAmount(period.principal_due)+' | ค่าปรับ '+formatBahtAmount(period.fee_due)+' | รวม '+formatBahtAmount(period.total_due)+' | ครบกำหนด '+formatContributionDueText(period.due_at);
-     }).join('\\n');
-     lines.push(String(person.name||'สมาชิก')+'\\n'+detail+'\\nยอดค้างรวม '+formatBahtAmount(person.total_due));
+     }).join('\n');
+     lines.push(String(person.name||'สมาชิก')+'\n'+detail+'\nยอดค้างรวม '+formatBahtAmount(person.total_due));
     }
     const pages=[];let page='';
     for(const line of lines){
      if(page&&page.length+line.length+3>3400){pages.push(page);page=''}
-     page+=(page?'\\n\\n':'')+line.slice(0,1000);
+     page+=(page?'\n\n':'')+line.slice(0,1000);
     }
     if(page)pages.push(page);
     for(let index=0;index<pages.length;index++){
@@ -2374,9 +2374,9 @@ async function discordSendContributionReminders(env,people,runKey,slot,source='a
    if(!claimed)return 'sent';
    try{
     const periodLines=(item.person.periods||[]).slice(0,10).map(period=>{
-     return 'รอบ '+String(period.title||'เงินสมทบ')+'\\nเงินสมทบ: '+formatBahtAmount(period.principal_due)+'\\nค่าปรับ: '+formatBahtAmount(period.fee_due)+'\\nยอดรวม: '+formatBahtAmount(period.total_due)+'\\nกำหนดชำระ: '+formatContributionDueText(period.due_at);
+     return 'รอบ '+String(period.title||'เงินสมทบ')+'\nเงินสมทบ: '+formatBahtAmount(period.principal_due)+'\nค่าปรับ: '+formatBahtAmount(period.fee_due)+'\nยอดรวม: '+formatBahtAmount(period.total_due)+'\nกำหนดชำระ: '+formatContributionDueText(period.due_at);
     });
-    const message='เรียน คุณ '+String(item.person.name||'สมาชิก')+'\\nขณะนี้ท่านยังมียอดเงินสมทบค้างชำระ\\n\\n'+periodLines.join('\\n\\n')+'\\n\\nยอดค้างรวมทุกงวด: '+formatBahtAmount(item.person.total_due)+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
+    const message='เรียน คุณ '+String(item.person.name||'สมาชิก')+'\nขณะนี้ท่านยังมียอดเงินสมทบค้างชำระ\n\n'+periodLines.join('\n\n')+'\n\nยอดค้างรวมทุกงวด: '+formatBahtAmount(item.person.total_due)+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
     await discordSendUserMessage(env,item.discordId,{
      embeds:[{title:'แจ้งเตือนเงินสมทบค้างชำระ',description:message.slice(0,3800),color:0x760d35,footer:{text:'SSFinance Bot • แจ้งเตือนส่วนตัว'}}],
      components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}
@@ -3264,7 +3264,7 @@ async function sendContributionReminders(env,slot,ctx){
    for(const period of person.periods){
     const inserted=await env.DB.prepare('INSERT OR IGNORE INTO contribution_reminder_log(id,user_id,period_id,reminder_date,slot) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),person.user_id,period.period_id,date,slot).run();
     if((inserted.meta?.changes||0)===1){
-     const body='เรียน คุณ '+String(person.name||'สมาชิก')+'\\nเงินสมทบค้างชำระรอบ '+period.title+'\\nเงินสมทบ: '+formatBahtAmount(period.principal_due)+'\\nค่าปรับสะสม: '+formatBahtAmount(period.fee_due)+'\\nยอดรวมที่ต้องชำระ: '+formatBahtAmount(period.total_due)+'\\nกำหนดชำระ: '+formatContributionDueText(period.due_at)+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
+     const body='เรียน คุณ '+String(person.name||'สมาชิก')+'\nเงินสมทบค้างชำระรอบ '+period.title+'\nเงินสมทบ: '+formatBahtAmount(period.principal_due)+'\nค่าปรับสะสม: '+formatBahtAmount(period.fee_due)+'\nยอดรวมที่ต้องชำระ: '+formatBahtAmount(period.total_due)+'\nกำหนดชำระ: '+formatContributionDueText(period.due_at)+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
      await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
      await sendExternalNotificationsToUsers(env,ctx,[person.user_id],'แจ้งเตือนเงินสมทบค้างชำระ',body,'/?view=contributions','ssfinance-contribution-reminder-'+runKey+'-'+period.period_id);
     }
@@ -3289,7 +3289,7 @@ async function sendManualContributionReminder(env,userId=null,actorId='',ctx){
  if(!people.length)return {sent:0,people:[],message:'ไม่พบสมาชิกที่มียอดค้างชำระ'};
  for(const person of people){
   const lines=person.periods.map(period=>'รอบ '+period.title+': เงินสมทบ '+formatBahtAmount(period.principal_due)+' ค่าปรับ '+formatBahtAmount(period.fee_due)+' รวม '+formatBahtAmount(period.total_due)+' กำหนดชำระ '+formatContributionDueText(period.due_at));
-  const body='เรียน คุณ '+String(person.name||'สมาชิก')+'\\nแจ้งเตือนให้ชำระเงินสมทบที่ค้างอยู่\\n'+lines.join('\\n')+'\\nยอดค้างรวม '+formatBahtAmount(person.total_due)+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
+  const body='เรียน คุณ '+String(person.name||'สมาชิก')+'\nแจ้งเตือนให้ชำระเงินสมทบที่ค้างอยู่\n'+lines.join('\n')+'\nยอดค้างรวม '+formatBahtAmount(person.total_due)+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
   await sendExternalNotificationsToUsers(env,ctx,[person.user_id],'แจ้งเตือนเงินสมทบค้างชำระ',body,'/?view=contributions','ssfinance-manual-contribution-'+crypto.randomUUID());
   if(actorId)await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),actorId,'remind','contribution_member',person.user_id,JSON.stringify({total_due:person.total_due,period_count:person.periods.length,channel:'manual'})).run();
@@ -3350,7 +3350,7 @@ async function sendContributionPeriodSummary(env,ctx){
    'ค่าปรับสะสม: '+formatBahtAmount(accruedFees),
    'ค่าปรับที่ยังค้าง: '+formatBahtAmount(unpaidFees),
    'ยอดที่อยู่ระหว่างตรวจสอบ: '+formatBahtAmount(pendingAmount)
-  ].join('\\n');
+  ].join('\n');
   const discord=await discordSendFinanceEvent(env,{
    title,
    description:'หมดเขตการชำระเงินสมทบประจำงวดแล้ว รายงานสรุปจากข้อมูลในระบบ SSFinance',
