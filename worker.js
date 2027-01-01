@@ -4689,6 +4689,25 @@ if(url.pathname==='/api/contributions/pay'&&request.method==='POST'){
  }catch(error){try{await env.FILES.delete(key)}catch(_){}if(/unique|constraint|ใช้ไปแล้ว|หมดอายุ/.test(String(error?.message||'')))return json({message:'คำขอชำระเงินนี้ถูกใช้ไปแล้วหรือหมดอายุ กรุณาเริ่มรายการใหม่จาก Discord'},409);throw error}
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีรายการเงินสมทบส่งตรวจสอบ','มีสมาชิกส่งรายการชำระเงินสมทบ').run();
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'submit','contribution_payment',id,JSON.stringify({period_id:periodId,amount,fee_due_at_submission:debt.feeDue,source:discordIntentHash?'discord':'web'})).run();
+ const submissionMemberName=String(u.display_name||u.username||'สมาชิก'),submissionAt=financeBangkokTimestamp();
+ const submissionBody='ระบบได้รับหลักฐานการชำระเงินสมทบของท่านแล้ว\\nรอบ: '+period.title+'\\nยอดที่ส่งตรวจสอบ: '+formatBahtAmount(amount)+'\\nสถานะ: รอเหรัญญิกตรวจสอบ\\nวันเวลา: '+submissionAt;
+ await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,'ได้รับหลักฐานเงินสมทบแล้ว',submissionBody).run();
+ try{
+  await discordSendFinanceEvent(env,{
+   title:'มีสมาชิกส่งหลักฐานการชำระเงินสมทบ',
+   description:'รายการใหม่ถูกบันทึกใน SSFinance และรอเหรัญญิกตรวจสอบหลักฐาน',
+   fields:[
+    {label:'ชื่อสมาชิก',value:submissionMemberName,inline:false},
+    {label:'จำนวนเงินที่ส่งตรวจสอบ',value:formatBahtAmount(amount)},
+    {label:'รายการที่ชำระ',value:'เงินสมทบสาขา'},
+    {label:'งวดที่ชำระ',value:String(period.title||'-')},
+    {label:'วันที่/เวลาทำรายการ',value:submissionAt,inline:false},
+    {label:'กำหนดชำระ',value:formatContributionDueText(period.due_at)},
+    {label:'สถานะ',value:'รอเหรัญญิกตรวจสอบ'}
+   ]
+  },[key]);
+ }catch(error){console.error('Contribution proof saved but finance Discord notice failed',{payment_id:id,message:String(error?.message||error)})}
+ await sendExternalNotificationsToUsers(env,ctx,[u.id],'ได้รับหลักฐานเงินสมทบแล้ว',submissionBody,'/?view=contributions','ssfinance-contribution-submitted-'+id);
  let discordDelivery=null;
  if(discordIntentHash){
   const delivered=await discordDeliverPaymentIntentResult(env,discordIntentHash,'ท่านส่งรายการชำระเงินสำเร็จ รอการตรวจสอบ');
@@ -4710,7 +4729,7 @@ if(url.pathname==='/api/contributions/remind'&&request.method==='POST'){
  if(!v.all&&!userId)return json({message:'กรุณาเลือกรายบุคคลหรือทวงสมาชิกที่ค้างชำระทั้งหมด'},400);
  if(v.all&&userId)return json({message:'กรุณาเลือกวิธีทวงเงินเพียงแบบเดียว'},400);
  if(userId){const target=await env.DB.prepare('SELECT id FROM users WHERE id=? AND active=1 AND role<>\'super_admin\'').bind(userId).first();if(!target)return json({message:'ไม่พบบัญชีสมาชิกที่ใช้งานอยู่'},404)}
- const result=await sendManualContributionReminder(env,userId,u.id);
+ const result=await sendManualContributionReminder(env,userId,u.id,ctx);
  const runKey='manual:'+crypto.randomUUID();
  const discord= result.people?.length ? await discordSendContributionReminders(env,result.people,runKey,'manual','manual') : {channel_sent:false,dm_sent:0,dm_failed:0};
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'remind','contribution_member',userId||'all',JSON.stringify({sent:result.sent,scope:userId?'individual':'all',discord})).run();
