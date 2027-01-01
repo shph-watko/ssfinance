@@ -4744,39 +4744,49 @@ if(url.pathname==='/api/contributions/review'&&request.method==='POST'){
  const period=await env.DB.prepare('SELECT * FROM contribution_periods WHERE id=?').bind(p.period_id).first();
  const member=await env.DB.prepare('SELECT display_name,username FROM users WHERE id=?').bind(p.user_id).first();
  let debt=null,creditAccount=null,creditBalance=null;
+ const fullName=String(member?.display_name||member?.username||'สมาชิก').trim(),reviewedAt=financeBangkokTimestamp();
+ let memberBody='';
  if(v.status==='approved'){
-  const selectedAccount=await env.DB.prepare("SELECT value FROM settings WHERE key='contribution_bank_account_id'").first();
-  const account=selectedAccount?.value?await env.DB.prepare('SELECT id,bank_name,purpose,opening_balance FROM bank_accounts WHERE id=? AND active=1').bind(selectedAccount.value).first():await env.DB.prepare("SELECT id,bank_name,purpose,opening_balance FROM bank_accounts WHERE active=1 ORDER BY CASE WHEN purpose='เงินกองกลาง' THEN 0 ELSE 1 END LIMIT 1").first();
-  creditAccount=account||null;
-  if(account){
-   await env.DB.prepare('INSERT INTO transactions(id,type,account_id,amount,category,description,transaction_date,created_by,proof_key) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),'contribution',account.id,p.amount,'เงินสมทบสาขา','เงินสมทบสาขา '+p.id,isoBangkokDay(),u.id,p.proof_key).run();
-   const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543))),cutoff=String(activeYear-543+1)+'-01-01';
-   const balanceRow=await env.DB.prepare("SELECT ?+COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) balance FROM transactions WHERE account_id=? AND transaction_date<?").bind(account.opening_balance||0,account.id,cutoff).first();
-   creditBalance=balanceRow?.balance??null;
-  }
-  const payments=await env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? AND user_id=? ORDER BY submitted_at').bind(p.period_id,p.user_id).all();
-  debt=await ensureContributionSettledAt(env,period,p.user_id,payments.results||[],isoBangkokDay());
-  const body=debt.totalDue===0?'เหรัญญิกยืนยันว่าได้รับเงินสมทบและค่าปรับครบแล้ว ระบบหยุดคิดค่าปรับสำหรับรอบนี้':'ระบบยืนยันยอดที่ตรวจสอบแล้ว '+formatBahtAmount(p.amount)+' ยังคงมียอดค้าง '+formatBahtAmount(debt.totalDue)+' (ค่าปรับสะสม '+formatBahtAmount(debt.feeDue)+') และจะคิดค่าปรับเพิ่มวันละ 5 บาทจนกว่าจะได้รับครบ';
-  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'ผลการตรวจสอบเงินสมทบ',body).run();
+  const fullyPaid=Number(debt?.totalDue||0)===0;
+  memberBody=fullyPaid
+   ?'คุณ '+fullName+' ชำระเงินสมทบครบถ้วนแล้ว\\nรอบ: '+String(period?.title||'-')+'\\nยอดที่ตรวจสอบ: '+formatBahtAmount(p.amount)+'\\nผู้ตรวจสอบ: '+String(u.display_name||u.username)+'\\nวันเวลา: '+reviewedAt
+   :'ระบบตรวจสอบหลักฐานแล้ว\\nสมาชิก: '+fullName+'\\nรอบ: '+String(period?.title||'-')+'\\nยอดที่ตรวจสอบ: '+formatBahtAmount(p.amount)+'\\nยอดคงค้าง: '+formatBahtAmount(debt?.totalDue||0)+'\\nค่าปรับที่ยังค้าง: '+formatBahtAmount(debt?.feeDue||0)+'\\nผู้ตรวจสอบ: '+String(u.display_name||u.username)+'\\nวันเวลา: '+reviewedAt;
+  try{
+   await discordSendFinanceEvent(env,{
+    title:fullyPaid?'สมาชิกชำระเงินสมทบครบแล้ว':'อนุมัติหลักฐานการชำระเงินสมทบแล้ว',
+    description:memberBody,
+    fields:[
+     {label:'ชื่อสมาชิก',value:fullName,inline:false},
+     {label:'ยอดที่ตรวจสอบ',value:formatBahtAmount(p.amount)},
+     {label:'งวดที่ชำระ',value:String(period?.title||'-')},
+     {label:'สถานะยอดคงเหลือ',value:fullyPaid?'ชำระครบแล้ว':'ยังมียอดค้าง '+formatBahtAmount(debt?.totalDue||0)},
+     {label:'ผู้ตรวจสอบ',value:String(u.display_name||u.username||'เหรัญญิก')},
+     {label:'วันที่/เวลา',value:reviewedAt,inline:false}
+    ]
+   });
+  }catch(error){console.error('Contribution approval Discord notice failed',{payment_id:p.id,message:String(error?.message||error)})}
  }else{
-  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),p.user_id,'หลักฐานเงินสมทบต้องแก้ไข','เหรัญญิกไม่อนุมัติหลักฐานเงินสมทบ'+(v.note?' เนื่องจาก: '+String(v.note).trim():'' )+' กรุณาตรวจสอบและส่งหลักฐานใหม่').run();
+  memberBody='รายการชำระเงินสมทบของคุณ '+fullName+' ต้องแก้ไข\\nรอบ: '+String(period?.title||'-')+'\\nยอดที่ส่งตรวจสอบ: '+formatBahtAmount(p.amount)+'\\nผู้ตรวจสอบ: '+String(u.display_name||u.username)+'\\nวันเวลา: '+reviewedAt+'\\nเหตุผล: '+String(v.note||'กรุณาตรวจสอบหลักฐานอีกครั้ง');
+  try{
+   await discordSendFinanceEvent(env,{
+    title:'พบปัญหาหลักฐานการชำระเงินสมทบ',
+    description:memberBody,
+    fields:[
+     {label:'ชื่อสมาชิก',value:fullName,inline:false},
+     {label:'งวดที่ชำระ',value:String(period?.title||'-')},
+     {label:'ยอดที่ส่งตรวจสอบ',value:formatBahtAmount(p.amount)},
+     {label:'ผู้ตรวจสอบ',value:String(u.display_name||u.username||'เหรัญญิก')},
+     {label:'เหตุผลที่ต้องแก้ไข',value:String(v.note||'กรุณาตรวจสอบหลักฐานอีกครั้ง'),inline:false},
+     {label:'วันที่/เวลา',value:reviewedAt,inline:false}
+    ]
+   });
+  }catch(error){console.error('Contribution rejection Discord notice failed',{payment_id:p.id,message:String(error?.message||error)})}
  }
- await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.status,'contribution_payment',p.id,JSON.stringify({status:v.status,note:String(v.note||''),user_id:p.user_id,amount:p.amount,remaining_due:debt?.totalDue??null,fee_due:debt?.feeDue??null,settled:!!debt?.settled})).run();
- if(v.status==='approved'){
-  const fullName=String(member?.display_name||'สมาชิก').trim();
-  try{
-   await discordSendAutomaticNotification(env,{discordCategory:'finance',title:'อนุมัติรายการชำระเงินสมทบแล้ว',text:'ชื่อ-สกุล: '+fullName+'\\nสถานะ: ชำระเงินสมทบเรียบร้อยแล้ว'});
-  }catch(error){console.error('Discord contribution approval announcement failed',{payment_id:p.id,message:error?.message})}
-  try{
-   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
-   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'SSFinance ยืนยันรายการชำระเงินสมทบของท่านแล้ว ('+String(period?.title||'เงินสมทบ')+').',allowed_mentions:{parse:[]}});
-  }catch(error){console.error('Discord contribution approval DM failed',{payment_id:p.id,message:error?.message})}
- }else if(v.status==='rejected'){
-  try{
-   const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
-   if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:'รายการชำระเงินสมทบของท่านยังไม่ได้รับอนุมัติ กรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบหมายเหตุและส่งหลักฐานใหม่',allowed_mentions:{parse:[]}});
-  }catch(error){console.error('Discord contribution rejection DM failed',{payment_id:p.id,message:error?.message})}
- }
+ try{
+  const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(p.user_id).first();
+  if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:memberBody+(v.status==='rejected'?'\\nกรุณาเข้าสู่ระบบ SSFinance และแนบหลักฐานใหม่':''),allowed_mentions:{parse:[]}});
+ }catch(error){console.error('Discord contribution member status DM failed',{payment_id:p.id,message:String(error?.message||error)})}
+ await sendExternalNotificationsToUsers(env,ctx,[p.user_id],v.status==='approved'?'ผลการตรวจสอบเงินสมทบ':'หลักฐานเงินสมทบต้องแก้ไข',memberBody,'/?view=contributions','ssfinance-contribution-review-'+p.id+'-'+v.status);
  return json({ok:true,settled:!!debt?.settled,remaining_due:debt?.totalDue??null});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='GET'){
