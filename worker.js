@@ -2318,56 +2318,73 @@ async function discordDeliverPaymentIntentResult(env,tokenHash,message){
 }
 async function discordSendContributionReminders(env,people,runKey,slot,source='automatic'){
  const list=Array.isArray(people)?people:[];
- if(!env.DISCORD_BOT_TOKEN)return {channel_sent:false,dm_sent:0,dm_failed:0,skipped:true};
+ if(!env.DISCORD_BOT_TOKEN)return {channel_sent:false,channel_summary_sent:false,channel_member_sent:0,channel_member_failed:0,channel_member_unlinked:0,dm_sent:0,dm_failed:0,skipped:true};
  const channelId=String(env.DISCORD_FINANCE_CHANNEL_ID||'').trim();
- let channelSent=false,dmSent=0,dmFailed=0,channelError='';
+ let channelSummarySent=false,channelMemberSent=0,channelMemberFailed=0,channelMemberUnlinked=0,dmSent=0,dmFailed=0,channelError='',summaryError='';
+ const recipients=[];
+ for(const person of list){
+  const linked=await env.DB.prepare('SELECT d.discord_user_id FROM user_discord_accounts d JOIN users u ON u.id=d.user_id WHERE d.user_id=? AND u.active=1').bind(person.user_id).first();
+  const candidate=String(linked?.discord_user_id||'');
+  const discordId=/^\d{15,22}$/.test(candidate)?candidate:'';
+  recipients.push({person,discordId});
+  if(!discordId)channelMemberUnlinked++;
+ }
  if(channelId){
-  const claimed=await discordClaimReminderDelivery(env,runKey,'channel',channelId,'');
-  if(claimed){
+  const summaryClaimed=await discordClaimReminderDelivery(env,runKey,'channel',channelId,'');
+  if(summaryClaimed){
    try{
     const title=source==='manual'?'แจ้งเตือนทวงเงินสมทบรายบุคคล':'แจ้งเตือนเงินสมทบค้างชำระอัตโนมัติ';
     const principal=list.reduce((sum,x)=>sum+Number(x.principal_due||0),0);
     const fees=list.reduce((sum,x)=>sum+Number(x.fee_due||0),0);
     const total=list.reduce((sum,x)=>sum+Number(x.total_due||0),0);
-    const summaryDescription='ระบบพบสมาชิกค้างชำระ '+list.length+' คน\nเงินสมทบคงค้าง '+formatBahtAmount(principal)+'\nค่าปรับสะสม '+formatBahtAmount(fees)+'\nยอดรวมที่ต้องชำระ '+formatBahtAmount(total)+'\nรอบการแจ้งเตือน '+String(slot||'-');
+    const summaryDescription='ระบบพบสมาชิกค้างชำระ '+list.length+' คน\nเงินสมทบคงค้าง '+formatBahtAmount(principal)+'\nค่าปรับสะสม '+formatBahtAmount(fees)+'\nยอดรวมที่ต้องชำระ '+formatBahtAmount(total)+'\nรอบการแจ้งเตือน '+String(slot||'-')+'\nรายละเอียดรายบุคคลจะแสดงเป็นข้อความแยกสมาชิกด้านล่าง';
     await discordBotRequestWithRetry(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{
      method:'POST',
      body:{embeds:[{title,description:summaryDescription,color:0x760d35,footer:{text:'SSFinance • รายงานแจ้งเตือนเงินสมทบ'},timestamp:new Date().toISOString()}],components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}}
     },3);
-    const lines=[];
-    for(const person of list){
-     const detail=(person.periods||[]).map(period=>{
-      return '• '+String(period.title||'รอบเงินสมทบ')+' | เงินสมทบ '+formatBahtAmount(period.principal_due)+' | ค่าปรับ '+formatBahtAmount(period.fee_due)+' | รวม '+formatBahtAmount(period.total_due)+' | ครบกำหนด '+formatContributionDueText(period.due_at);
-     }).join('\n');
-     lines.push(String(person.name||'สมาชิก')+'\n'+detail+'\nยอดค้างรวม '+formatBahtAmount(person.total_due));
-    }
-    const pages=[];let page='';
-    for(const line of lines){
-     if(page&&page.length+line.length+3>3400){pages.push(page);page=''}
-     page+=(page?'\n\n':'')+line.slice(0,1000);
-    }
-    if(page)pages.push(page);
-    for(let index=0;index<pages.length;index++){
-     await discordBotRequestWithRetry(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{
-      method:'POST',
-      body:{embeds:[{title:'รายชื่อสมาชิกและยอดค้างชำระ ('+(index+1)+'/'+pages.length+')',description:pages[index],color:0x760d35,footer:{text:'SSFinance • ข้อมูลสำหรับผู้รับผิดชอบการเงิน'},timestamp:new Date().toISOString()}],components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}}
-     },3);
-    }
-    channelSent=true;
+    channelSummarySent=true;
     await discordFinishReminderDelivery(env,runKey,'channel',channelId,'sent');
    }catch(error){
-    channelError=String(error?.message||error);
-    await discordFinishReminderDelivery(env,runKey,'channel',channelId,'failed',channelError);
+    summaryError=String(error?.message||error);
+    await discordFinishReminderDelivery(env,runKey,'channel',channelId,'failed',summaryError);
    }
-  }else channelSent=true;
+  }else channelSummarySent=true;
+  for(const item of recipients){
+   const person=item.person,key=String(person.user_id);
+   const claimed=await discordClaimReminderDelivery(env,runKey,'channel-member',key,item.discordId);
+   if(!claimed){channelMemberSent++;continue}
+   try{
+    const periodLines=(person.periods||[]).map(period=>{
+     return '• '+String(period.title||'รอบเงินสมทบ')+' | เงินสมทบ '+formatBahtAmount(period.principal_due)+' | ค่าปรับ '+formatBahtAmount(period.fee_due)+' | รวม '+formatBahtAmount(period.total_due)+' | ครบกำหนด '+formatContributionDueText(period.due_at);
+    });
+    const details='เรียน คุณ '+String(person.name||'สมาชิก')+'\n'+periodLines.join('\n')+'\nยอดค้างรวมทุกงวด: '+formatBahtAmount(person.total_due)+'\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
+    const content=item.discordId
+     ?'<@'+item.discordId+'> แจ้งเตือนเงินสมทบค้างชำระ'
+     :'แจ้งเตือนสมาชิก: '+String(person.name||'สมาชิก')+' (ยังไม่ได้เชื่อมบัญชี Discord จึงไม่สามารถแท็กแจ้งเตือนได้)';
+    const allowedMentions={parse:[]};
+    if(item.discordId)allowedMentions.users=[item.discordId];
+    await discordBotRequestWithRetry(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{
+     method:'POST',
+     body:{
+      content,
+      embeds:[{title:'แจ้งเตือนเงินสมทบค้างชำระ • '+String(person.name||'สมาชิก'),description:details.slice(0,3900),color:0x760d35,footer:{text:'SSFinance • แจ้งเตือนแยกสมาชิก'},timestamp:new Date().toISOString()}],
+      components:discordPaymentButtonComponents(),
+      allowed_mentions:allowedMentions
+     }
+    },3);
+    await discordFinishReminderDelivery(env,runKey,'channel-member',key,'sent');
+    channelMemberSent++;
+   }catch(error){
+    const reason=String(error?.message||error);
+    channelError=channelError||reason;
+    channelMemberFailed++;
+    await discordFinishReminderDelivery(env,runKey,'channel-member',key,'failed',reason);
+   }
+  }
  }else channelError='ไม่ได้กำหนด Finance Discord Channel ID';
- const recipients=[];
- for(const person of list){
-  const linked=await env.DB.prepare('SELECT d.discord_user_id FROM user_discord_accounts d JOIN users u ON u.id=d.user_id WHERE d.user_id=? AND u.active=1').bind(person.user_id).first();
-  if(linked?.discord_user_id)recipients.push({person,discordId:String(linked.discord_user_id)});
- }
- for(let i=0;i<recipients.length;i+=4){
-  const group=recipients.slice(i,i+4);
+ const linkedRecipients=recipients.filter(item=>item.discordId);
+ for(let i=0;i<linkedRecipients.length;i+=4){
+  const group=linkedRecipients.slice(i,i+4);
   const results=await Promise.all(group.map(async item=>{
    const key=String(item.person.user_id);
    const claimed=await discordClaimReminderDelivery(env,runKey,'dm',key,item.discordId);
@@ -2391,7 +2408,19 @@ async function discordSendContributionReminders(env,people,runKey,slot,source='a
   dmSent+=results.filter(x=>x==='sent').length;
   dmFailed+=results.filter(x=>x==='failed').length;
  }
- return {channel_sent:channelSent,channel_error:channelError,dm_sent:dmSent,dm_failed:dmFailed,recipients_linked:recipients.length};
+ const channelSent=!!channelId&&channelMemberSent===list.length&&channelMemberFailed===0;
+ return {
+  channel_sent:channelSent,
+  channel_summary_sent:channelSummarySent,
+  channel_member_sent:channelMemberSent,
+  channel_member_failed:channelMemberFailed,
+  channel_member_unlinked:channelMemberUnlinked,
+  channel_error:channelError||summaryError,
+  dm_sent:dmSent,
+  dm_failed:dmFailed,
+  recipients_linked:linkedRecipients.length,
+  recipients_unlinked:recipients.length-linkedRecipients.length
+ };
 }
 async function discordPostMessageWithFiles(env,channelId,payload,files=[]){
  if(!files.length)return await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload});
