@@ -2085,6 +2085,55 @@ async function sendEmailToUserIds(env,userIds,title,body){
  return {sent,failed,skipped,available:true,errors:[...new Set(errors)].slice(0,5)};
 }
 async function sendEmailToAllActiveUsers(env,title,body){const rows=await env.DB.prepare('SELECT id FROM users WHERE active=1').all();return sendEmailToUserIds(env,(rows.results||[]).map(x=>x.id),title,body)}
+async function sendWebPushToUserIds(env,userIds,payload){
+ const ids=[...new Set((Array.isArray(userIds)?userIds:[]).map(String).filter(Boolean))];
+ if(!ids.length)return {sent:0,failed:0,total:0,expired:0,errors:[]};
+ let sent=0,failed=0,expired=0;const errors=[];
+ for(let start=0;start<ids.length;start+=80){
+  const batch=ids.slice(start,start+80),rows=await env.DB.prepare('SELECT s.id,s.user_id,s.endpoint,s.p256dh,s.auth FROM web_push_subscriptions s JOIN users u ON u.id=s.user_id WHERE u.active=1 AND s.user_id IN ('+batch.map(()=>'?').join(',')+')').bind(...batch).all();
+  const subscriptions=rows.results||[];
+  const results=await Promise.all(subscriptions.map(async subscription=>{
+   try{return await sendWebPushToSubscription(env,subscription,{...payload,tag:String(payload?.tag||'ssfinance-notice')+'-'+String(subscription.user_id).slice(0,12)})}
+   catch(error){
+    const reason=String(error?.message||error||'Web Push delivery failed').slice(0,200);
+    console.error('SSFinance targeted Web Push failed',{user_id:subscription.user_id,message:reason});
+    return {sent:false,error:reason};
+   }
+  }));
+  sent+=results.filter(x=>x.sent).length;
+  expired+=results.filter(x=>x.expired).length;
+  failed+=results.filter(x=>!x.sent&&!x.expired).length;
+  for(const item of results)if(item.error)errors.push(String(item.error).slice(0,160));
+ }
+ return {sent,failed,total:sent+failed+expired,expired,errors:[...new Set(errors)].slice(0,5)};
+}
+async function sendExternalNotificationsToUsers(env,ctx,userIds,title,body,url='/',tag='ssfinance-member-notice'){
+ const ids=[...new Set((Array.isArray(userIds)?userIds:[userIds]).map(String).filter(Boolean))];
+ if(!ids.length)return {scheduled:false,reason:'no_recipients'};
+ const payload={
+  title:String(title||'แจ้งเตือนจาก SSFinance').slice(0,100),
+  body:String(body||'').replace(/\s+/g,' ').trim().slice(0,240),
+  url:String(url||'/'),
+  tag:String(tag||'ssfinance-member-notice').replace(/[^A-Za-z0-9_-]/g,'-').slice(0,64)
+ };
+ const task=Promise.allSettled([
+  sendWebPushToUserIds(env,ids,payload),
+  sendEmailToUserIds(env,ids,String(title||'แจ้งเตือนจาก SSFinance'),String(body||''))
+ ]).then(results=>{
+  const push=results[0].status==='fulfilled'?results[0].value:{sent:0,failed:ids.length,total:0,expired:0,errors:[String(results[0].reason?.message||results[0].reason||'Web Push failed')]};
+  const email=results[1].status==='fulfilled'?results[1].value:{sent:0,failed:ids.length,skipped:0,available:true,errors:[String(results[1].reason?.message||results[1].reason||'Email failed')]};
+  if(results.some(x=>x.status==='rejected'))console.error('SSFinance targeted notification failed',{user_count:ids.length,title:String(title||'').slice(0,120)});
+  return {push,email};
+ }).catch(error=>{
+  console.error('SSFinance targeted notification task failed',{user_count:ids.length,title:String(title||'').slice(0,120),message:String(error?.message||error)});
+  return {push:{sent:0,failed:ids.length,total:0,expired:0,errors:[]},email:{sent:0,failed:ids.length,skipped:0,available:true,errors:[]}};
+ });
+ if(typeof ctx?.waitUntil==='function'){
+  try{ctx.waitUntil(task);return {scheduled:true}}
+  catch(error){console.error('Unable to schedule targeted notification',{message:String(error?.message||error)})}
+ }
+ return await task;
+}
 async function createLoginSessionResponse(env,user,remember){const token=crypto.randomUUID()+crypto.randomUUID(),maxAge=remember?604800:86400,expires=Math.floor(Date.now()/1000)+maxAge;await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await digest(token),user.id,expires).run();await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,'login','session',null,'{}').run();const headers=new Headers({'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});headers.append('Set-Cookie',COOKIE+'='+token+'; Path=/; Max-Age='+maxAge+'; HttpOnly; Secure; SameSite=Lax');return new Response(JSON.stringify({ok:true,redirect:'/?login=success'}),{status:200,headers})}
 async function userFor(request,env){const c=request.headers.get('Cookie')||'';const token=c.split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);if(!token)return null;const h=await digest(token);const row=await env.DB.prepare('SELECT u.id,u.username,u.display_name,u.student_id,u.role,s.expires_at,EXISTS(SELECT 1 FROM developer_accounts d WHERE d.user_id=u.id) AS is_developer FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.active=1').bind(h).first();if(!row||row.expires_at<Math.floor(Date.now()/1000)){if(row)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(h).run();return null}row.is_developer=Number(row.is_developer)===1;return row}
 
@@ -2326,6 +2375,50 @@ async function discordPostMessageWithFiles(env,channelId,payload,files=[]){
  form.append('payload_json',JSON.stringify({...payload,attachments}));
  files.forEach((file,index)=>form.append('files['+index+']',new Blob([file.bytes],{type:file.contentType}),file.filename));
  return await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:form});
+}
+async function discordReadR2FinanceFiles(env,objectKeys){
+ const keys=[...new Set((Array.isArray(objectKeys)?objectKeys:[objectKeys]).map(x=>String(x||'')).filter(Boolean))].slice(0,10);
+ const files=[];let totalBytes=0;
+ for(const key of keys){
+  try{
+   const object=await env.FILES.get(key);
+   if(!object){console.warn('Finance proof is missing from R2',{key:key.slice(0,180)});continue}
+   const contentType=String(object.httpMetadata?.contentType||'application/octet-stream').toLowerCase();
+   if(!contentType.startsWith('image/')&&contentType!=='application/pdf')continue;
+   const bytes=await new Response(object.body).arrayBuffer();
+   if(bytes.byteLength>8*1024*1024||totalBytes+bytes.byteLength>20*1024*1024){
+    console.warn('Finance proof exceeds Discord attachment limits',{key:key.slice(0,180),size:bytes.byteLength});
+    continue;
+   }
+   totalBytes+=bytes.byteLength;
+   const base=key.split('/').pop()||'หลักฐาน';
+   const filename=String(base).replace(/[^\wก-๙.() -]/g,'_').slice(0,100)||'proof';
+   files.push({filename,contentType,bytes});
+  }catch(error){console.error('Unable to read finance proof from R2',{key:key.slice(0,180),message:String(error?.message||error)})}
+ }
+ return files;
+}
+async function discordSendFinanceEvent(env,event,proofKeys=[]){
+ if(!env.DISCORD_BOT_TOKEN)throw new Error('ยังไม่ได้ตั้งค่า Discord Bot Token');
+ const channelId=String(env.DISCORD_FINANCE_CHANNEL_ID||'').trim();
+ if(!/^\d{15,22}$/.test(channelId))throw new Error('ไม่ได้กำหนด Finance Discord Channel ID ที่ถูกต้อง');
+ const title=String(event?.title||'แจ้งเตือนการเงิน SSFinance').slice(0,256);
+ const description=discordHtmlToMarkdown(String(event?.description||'')).slice(0,3500);
+ const fields=[];
+ for(const field of (Array.isArray(event?.fields)?event.fields:[]).slice(0,25)){
+  const name=discordHtmlToMarkdown(String(field?.label||field?.name||'รายละเอียด')).trim().slice(0,256)||'รายละเอียด';
+  const value=discordHtmlToMarkdown(String(field?.value??'—')).trim().slice(0,1024)||'—';
+  fields.push({name,value,inline:field?.inline!==false});
+ }
+ const files=await discordReadR2FinanceFiles(env,proofKeys);
+ const embed={title,description,color:typeof event?.color==='number'?event.color:0x760d35,footer:{text:'SSFinance • ห้องแจ้งเตือนการเงิน'},timestamp:new Date().toISOString()};
+ if(fields.length)embed.fields=fields;
+ if(files.length)embed.image={url:'attachment://'+files[0].filename};
+ const payload={embeds:[embed],allowed_mentions:{parse:[]}};
+ const sent=files.length
+  ?await discordPostMessageWithFiles(env,channelId,payload,files)
+  :await discordBotRequestWithRetry(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload},3);
+ return {sent:true,channel_id:channelId,message_id:String(sent?.id||''),attachment_count:files.length};
 }
 function discordExtractModalFields(components,output={}){
  for(const item of Array.isArray(components)?components:[]){
@@ -2743,6 +2836,16 @@ function b64Url(value){
 }
 function formatBahtAmount(cents){
  return (Number(cents||0)/100).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2})+' บาท';
+}
+function formatContributionDueText(value){
+ const raw=String(value||'').trim();
+ if(!raw)return 'ไม่ระบุกำหนดชำระ';
+ const date=raw.slice(0,10),time=raw.slice(11,16),parts=date.split('-');
+ const dateText=parts.length===3&&parts.every(Boolean)?parts[2]+'/'+parts[1]+'/'+String(Number(parts[0])+543):date;
+ return dateText+(time?' เวลา '+time+' น.':'');
+}
+function financeBangkokTimestamp(value=new Date()){
+ return new Date(value).toLocaleString('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'medium',timeStyle:'short'});
 }
 function isoBangkokDay(date=new Date()){
  return new Date(date.getTime()+7*60*60*1000).toISOString().slice(0,10);
