@@ -2325,20 +2325,42 @@ async function discordSendContributionReminders(env,people,runKey,slot,source='a
   const claimed=await discordClaimReminderDelivery(env,runKey,'channel',channelId,'');
   if(claimed){
    try{
-    const title=source==='manual'?'แจ้งเตือนการทวงเงินสมทบจากผู้ดูแล':'แจ้งเตือนเงินสมทบค้างชำระอัตโนมัติ';
-    const description=source==='manual'
-     ?'มีการส่งการแจ้งเตือนให้สมาชิกที่มียอดเงินสมทบค้างชำระผ่าน Discord ส่วนตัวแล้ว สมาชิกสามารถกดปุ่มด้านล่างเพื่อตรวจสอบยอดของตนเองและส่งหลักฐานชำระเงินผ่าน SSFinance'
-     :'ระบบตรวจพบสมาชิกที่มียอดเงินสมทบค้างชำระ กรุณากดปุ่มด้านล่างเพื่อตรวจสอบยอดของท่านและดำเนินการชำระเงินผ่าน SSFinance';
-    const payload={
-     embeds:[{title,description,color:0x760d35,fields:[{name:'จำนวนสมาชิกที่ตรวจพบ',value:String(list.length)+' คน',inline:true},{name:'รอบการแจ้งเตือน',value:source==='manual'?'ผู้ดูแลส่งด้วยตนเอง':String(slot||'-'),inline:true}],footer:{text:'SSFinance • Automatic Contribution Reminder'},timestamp:new Date().toISOString()}],
-     components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}
-    };
-    await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload});
+    const title=source==='manual'?'แจ้งเตือนทวงเงินสมทบรายบุคคล':'แจ้งเตือนเงินสมทบค้างชำระอัตโนมัติ';
+    const principal=list.reduce((sum,x)=>sum+Number(x.principal_due||0),0);
+    const fees=list.reduce((sum,x)=>sum+Number(x.fee_due||0),0);
+    const total=list.reduce((sum,x)=>sum+Number(x.total_due||0),0);
+    const summaryDescription='ระบบพบสมาชิกค้างชำระ '+list.length+' คน\\nเงินสมทบคงค้าง '+formatBahtAmount(principal)+'\\nค่าปรับสะสม '+formatBahtAmount(fees)+'\\nยอดรวมที่ต้องชำระ '+formatBahtAmount(total)+'\\nรอบการแจ้งเตือน '+String(slot||'-');
+    await discordBotRequestWithRetry(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{
+     method:'POST',
+     body:{embeds:[{title,description:summaryDescription,color:0x760d35,footer:{text:'SSFinance • รายงานแจ้งเตือนเงินสมทบ'},timestamp:new Date().toISOString()}],components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}}
+    },3);
+    const lines=[];
+    for(const person of list){
+     const detail=(person.periods||[]).map(period=>{
+      return '• '+String(period.title||'รอบเงินสมทบ')+' | เงินสมทบ '+formatBahtAmount(period.principal_due)+' | ค่าปรับ '+formatBahtAmount(period.fee_due)+' | รวม '+formatBahtAmount(period.total_due)+' | ครบกำหนด '+formatContributionDueText(period.due_at);
+     }).join('\\n');
+     lines.push(String(person.name||'สมาชิก')+'\\n'+detail+'\\nยอดค้างรวม '+formatBahtAmount(person.total_due));
+    }
+    const pages=[];let page='';
+    for(const line of lines){
+     if(page&&page.length+line.length+3>3400){pages.push(page);page=''}
+     page+=(page?'\\n\\n':'')+line.slice(0,1000);
+    }
+    if(page)pages.push(page);
+    for(let index=0;index<pages.length;index++){
+     await discordBotRequestWithRetry(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{
+      method:'POST',
+      body:{embeds:[{title:'รายชื่อสมาชิกและยอดค้างชำระ ('+(index+1)+'/'+pages.length+')',description:pages[index],color:0x760d35,footer:{text:'SSFinance • ข้อมูลสำหรับผู้รับผิดชอบการเงิน'},timestamp:new Date().toISOString()}],components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}}
+     },3);
+    }
     channelSent=true;
     await discordFinishReminderDelivery(env,runKey,'channel',channelId,'sent');
-   }catch(error){channelError=String(error?.message||error);await discordFinishReminderDelivery(env,runKey,'channel',channelId,'failed',channelError)}
+   }catch(error){
+    channelError=String(error?.message||error);
+    await discordFinishReminderDelivery(env,runKey,'channel',channelId,'failed',channelError);
+   }
   }else channelSent=true;
- }
+ }else channelError='ไม่ได้กำหนด Finance Discord Channel ID';
  const recipients=[];
  for(const person of list){
   const linked=await env.DB.prepare('SELECT d.discord_user_id FROM user_discord_accounts d JOIN users u ON u.id=d.user_id WHERE d.user_id=? AND u.active=1').bind(person.user_id).first();
@@ -2351,10 +2373,12 @@ async function discordSendContributionReminders(env,people,runKey,slot,source='a
    const claimed=await discordClaimReminderDelivery(env,runKey,'dm',key,item.discordId);
    if(!claimed)return 'sent';
    try{
-    const periodLines=(item.person.periods||[]).slice(0,10).map(p=>'• '+String(p.title||'รอบเงินสมทบ')+': '+formatBahtAmount(p.total_due)+' (ค่าปรับ '+formatBahtAmount(p.fee_due)+')');
-    const detail='ยอดค้างรวม '+formatBahtAmount(item.person.total_due)+'\n'+periodLines.join('\n');
+    const periodLines=(item.person.periods||[]).slice(0,10).map(period=>{
+     return 'รอบ '+String(period.title||'เงินสมทบ')+'\\nเงินสมทบ: '+formatBahtAmount(period.principal_due)+'\\nค่าปรับ: '+formatBahtAmount(period.fee_due)+'\\nยอดรวม: '+formatBahtAmount(period.total_due)+'\\nกำหนดชำระ: '+formatContributionDueText(period.due_at);
+    });
+    const message='เรียน คุณ '+String(item.person.name||'สมาชิก')+'\\nขณะนี้ท่านยังมียอดเงินสมทบค้างชำระ\\n\\n'+periodLines.join('\\n\\n')+'\\n\\nยอดค้างรวมทุกงวด: '+formatBahtAmount(item.person.total_due)+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
     await discordSendUserMessage(env,item.discordId,{
-     embeds:[{title:'แจ้งเตือนเงินสมทบค้างชำระ',description:'สวัสดี '+String(item.person.name||'สมาชิก')+' ระบบตรวจพบยอดเงินสมทบที่ยังค้างชำระ\n\n'+detail+'\n\nกรุณาตรวจสอบยอดและแนบหลักฐานผ่านระบบ SSFinance',color:0x760d35,footer:{text:'SSFinance • แจ้งเตือนส่วนตัว'}}],
+     embeds:[{title:'แจ้งเตือนเงินสมทบค้างชำระ',description:message.slice(0,3800),color:0x760d35,footer:{text:'SSFinance Bot • แจ้งเตือนส่วนตัว'}}],
      components:discordPaymentButtonComponents(),allowed_mentions:{parse:[]}
     });
     await discordFinishReminderDelivery(env,runKey,'dm',key,'sent');
@@ -2367,7 +2391,7 @@ async function discordSendContributionReminders(env,people,runKey,slot,source='a
   dmSent+=results.filter(x=>x==='sent').length;
   dmFailed+=results.filter(x=>x==='failed').length;
  }
- return {channel_sent:channelSent,channel_error:channelError,dm_sent:dmSent,dm_failed:dmFailed};
+ return {channel_sent:channelSent,channel_error:channelError,dm_sent:dmSent,dm_failed:dmFailed,recipients_linked:recipients.length};
 }
 async function discordPostMessageWithFiles(env,channelId,payload,files=[]){
  if(!files.length)return await discordBotRequest(env,'/channels/'+encodeURIComponent(channelId)+'/messages',{method:'POST',body:payload});
@@ -3220,7 +3244,7 @@ async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=nu
    const list=payments.filter(payment=>payment.user_id===user.id&&payment.period_id===period.id);
    const debt=await ensureContributionSettledAt(env,period,user.id,list,asOf);
    if(debt.totalDue>0){
-    entries.push({period_id:period.id,title:period.title,week_start:period.week_start,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,pending_review:debt.pendingReview,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
+    entries.push({period_id:period.id,title:period.title,week_start:period.week_start,due_at:period.due_at,late_fee_per_day:period.late_fee_per_day,principal_due:debt.principalDue,fee_due:debt.feeDue,total_due:debt.totalDue,pending:debt.pending,pending_review:debt.pendingReview,paid:debt.approved,late_days:debt.lateDays,settled_at:debt.settledAt});
    }
   }
   if(entries.length){
@@ -3229,7 +3253,7 @@ async function collectContributionDebts(env,asOf=isoBangkokDay(),targetUserId=nu
  }
  return {people,periods:periods.length};
 }
-async function sendContributionReminders(env,slot){
+async function sendContributionReminders(env,slot,ctx){
  const date=isoBangkokDay(),runKey=date+':'+slot;
  await env.DB.prepare("INSERT OR IGNORE INTO contribution_reminder_runs(run_key,reminder_date,slot,status) VALUES(?,?,?,'running')").bind(runKey,date,slot).run();
  const run=await env.DB.prepare('SELECT status,discord_sent_at FROM contribution_reminder_runs WHERE run_key=?').bind(runKey).first();
@@ -3240,8 +3264,9 @@ async function sendContributionReminders(env,slot){
    for(const period of person.periods){
     const inserted=await env.DB.prepare('INSERT OR IGNORE INTO contribution_reminder_log(id,user_id,period_id,reminder_date,slot) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),person.user_id,period.period_id,date,slot).run();
     if((inserted.meta?.changes||0)===1){
-     const body='เงินสมทบที่ต้องชำระยังคงค้างอยู่: เงินต้น '+formatBahtAmount(period.principal_due)+' ค่าปรับสะสม '+formatBahtAmount(period.fee_due)+' รวม '+formatBahtAmount(period.total_due)+' (รอบ '+period.title+'). ระบบคิดค่าปรับเพิ่มวันละ 5 บาทจนกว่าเหรัญญิกจะยืนยันว่าได้รับครบ';
+     const body='เรียน คุณ '+String(person.name||'สมาชิก')+'\\nเงินสมทบค้างชำระรอบ '+period.title+'\\nเงินสมทบ: '+formatBahtAmount(period.principal_due)+'\\nค่าปรับสะสม: '+formatBahtAmount(period.fee_due)+'\\nยอดรวมที่ต้องชำระ: '+formatBahtAmount(period.total_due)+'\\nกำหนดชำระ: '+formatContributionDueText(period.due_at)+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
      await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
+     await sendExternalNotificationsToUsers(env,ctx,[person.user_id],'แจ้งเตือนเงินสมทบค้างชำระ',body,'/?view=contributions','ssfinance-contribution-reminder-'+runKey+'-'+period.period_id);
     }
    }
   }
@@ -3251,7 +3276,7 @@ async function sendContributionReminders(env,slot){
    if(!discord.channel_sent&&discord.dm_sent===0)throw new Error('ไม่สามารถส่งการทวงเงินสมทบไปยัง Discord ได้: '+String(discord.channel_error||'ไม่มีผู้รับ Discord ที่ส่งสำเร็จ'));
    await env.DB.prepare("UPDATE contribution_reminder_runs SET discord_sent_at=datetime('now','+7 hours') WHERE run_key=?").bind(runKey).run();
   }
-  const delivery={sent:people.length,channels:['in-app','discord'],discord};
+  const delivery={sent:people.length,channels:['in-app','web-push','verified-email','discord'],discord};
   await env.DB.prepare("UPDATE contribution_reminder_runs SET status='completed',sent_at=datetime('now','+7 hours'),last_error='' WHERE run_key=?").bind(runKey).run();
   return {people:people.length,delivery};
  }catch(error){
@@ -3259,16 +3284,100 @@ async function sendContributionReminders(env,slot){
   throw error;
  }
 }
-async function sendManualContributionReminder(env,userId=null,actorId=''){
+async function sendManualContributionReminder(env,userId=null,actorId='',ctx){
  const result=await collectContributionDebts(env,isoBangkokDay(),userId),people=result.people||[];
  if(!people.length)return {sent:0,people:[],message:'ไม่พบสมาชิกที่มียอดค้างชำระ'};
  for(const person of people){
-  const lines=person.periods.map(x=>x.title+': เงินต้น '+formatBahtAmount(x.principal_due)+' ค่าปรับ '+formatBahtAmount(x.fee_due)+' รวม '+formatBahtAmount(x.total_due));
-  const body='แจ้งเตือนให้ชำระเงินสมทบที่ค้างอยู่\n'+lines.join('\n')+'\nยอดค้างรวม '+formatBahtAmount(person.total_due)+' และค่าปรับจะเพิ่มวันละ 5 บาทจนกว่าจะยืนยันชำระครบ';
+  const lines=person.periods.map(period=>'รอบ '+period.title+': เงินสมทบ '+formatBahtAmount(period.principal_due)+' ค่าปรับ '+formatBahtAmount(period.fee_due)+' รวม '+formatBahtAmount(period.total_due)+' กำหนดชำระ '+formatContributionDueText(period.due_at));
+  const body='เรียน คุณ '+String(person.name||'สมาชิก')+'\\nแจ้งเตือนให้ชำระเงินสมทบที่ค้างอยู่\\n'+lines.join('\\n')+'\\nยอดค้างรวม '+formatBahtAmount(person.total_due)+'\\nกรุณาเข้าสู่ระบบ SSFinance เพื่อตรวจสอบรายละเอียดและดำเนินการชำระเงิน';
   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),person.user_id,'แจ้งเตือนเงินสมทบค้างชำระ',body).run();
+  await sendExternalNotificationsToUsers(env,ctx,[person.user_id],'แจ้งเตือนเงินสมทบค้างชำระ',body,'/?view=contributions','ssfinance-manual-contribution-'+crypto.randomUUID());
   if(actorId)await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),actorId,'remind','contribution_member',person.user_id,JSON.stringify({total_due:person.total_due,period_count:person.periods.length,channel:'manual'})).run();
  }
- return {sent:people.length,people,delivery:{sent:people.length,channel:'in-app'}};
+ return {sent:people.length,people,delivery:{sent:people.length,channel:'in-app, web-push, verified-email'}};
+}
+async function sendContributionPeriodSummary(env,ctx){
+ const asOf=isoBangkokDay(),cutoff=asOf+'T00:00';
+ const period=await env.DB.prepare("SELECT * FROM contribution_periods WHERE due_at<=? ORDER BY due_at DESC,week_start DESC LIMIT 1").bind(cutoff).first();
+ if(!period)return {skipped:true,reason:'no_due_period'};
+ const runKey='period-summary:'+String(period.id);
+ await env.DB.prepare("INSERT OR IGNORE INTO contribution_reminder_runs(run_key,reminder_date,slot,status) VALUES(?,?,?,'running')").bind(runKey,asOf,'weekly-summary').run();
+ const run=await env.DB.prepare('SELECT status FROM contribution_reminder_runs WHERE run_key=?').bind(runKey).first();
+ if(run?.status==='completed')return {skipped:true,reason:'already_sent',period_id:period.id};
+ try{
+  const [usersResult,paymentsResult,exclusionsResult]=await Promise.all([
+   env.DB.prepare("SELECT id,display_name,username,created_at FROM users WHERE active=1 AND role<>'super_admin' ORDER BY display_name").all(),
+   env.DB.prepare('SELECT id,period_id,user_id,amount,status,submitted_at,reviewed_at,settled_at FROM contribution_payments WHERE period_id=? ORDER BY submitted_at').bind(period.id).all(),
+   env.DB.prepare('SELECT user_id FROM contribution_period_exclusions WHERE period_id=?').bind(period.id).all()
+  ]);
+  const excluded=new Set((exclusionsResult.results||[]).map(x=>String(x.user_id)));
+  const payments=paymentsResult.results||[],eligible=[];
+  let paidMembers=0,pendingMembers=0,arrearsMembers=0,receivedPrincipal=0,pendingAmount=0,accruedFees=0,paidFees=0,unpaidFees=0;
+  for(const member of usersResult.results||[]){
+   const memberSince=dbUtcToBangkokDate(member.created_at);
+   if((memberSince&&String(period.week_start)<memberSince)||excluded.has(String(member.id)))continue;
+   const mine=payments.filter(payment=>payment.user_id===member.id);
+   const debt=contributionDebt(period,mine,asOf);
+   eligible.push(member);
+   receivedPrincipal+=Math.min(Number(period.amount||0),Number(debt.approved||0));
+   pendingAmount+=Number(debt.pending||0);
+   accruedFees+=Number(debt.accruedFee||0);
+   paidFees+=Number(debt.feePaid||0);
+   unpaidFees+=Number(debt.feeDue||0);
+   if(debt.totalDue===0&&Number(debt.approved||0)>=Number(period.amount||0))paidMembers++;
+   else if(debt.pendingReview)pendingMembers++;
+   else arrearsMembers++;
+  }
+  const totalMembers=eligible.length,requiredPrincipal=Number(period.amount||0)*totalMembers;
+  const outstandingPrincipal=Math.max(0,requiredPrincipal-receivedPrincipal);
+  const summary={
+   period_id:period.id,period_title:period.title,due_at:period.due_at,total_members:totalMembers,
+   paid_members:paidMembers,pending_members:pendingMembers,arrears_members:arrearsMembers,
+   required_principal:requiredPrincipal,received_principal:receivedPrincipal,outstanding_principal:outstandingPrincipal,
+   accrued_fees:accruedFees,paid_fees:paidFees,unpaid_fees:unpaidFees,pending_amount:pendingAmount
+  };
+  const title='สรุปยอดเงินสมทบประจำงวด';
+  const body=[
+   'รอบ: '+String(period.title||'เงินสมทบ'),
+   'กำหนดชำระ: '+formatContributionDueText(period.due_at),
+   'สมาชิกที่ต้องชำระ: '+totalMembers+' คน',
+   'ชำระครบแล้ว: '+paidMembers+' คน',
+   'รอตรวจสอบหลักฐาน: '+pendingMembers+' คน',
+   'ค้างชำระ: '+arrearsMembers+' คน',
+   'ยอดเงินสมทบที่ต้องจัดเก็บ: '+formatBahtAmount(requiredPrincipal),
+   'ยอดเงินสมทบที่ได้รับ: '+formatBahtAmount(receivedPrincipal),
+   'ยอดเงินสมทบที่ยังค้าง: '+formatBahtAmount(outstandingPrincipal),
+   'ค่าปรับสะสม: '+formatBahtAmount(accruedFees),
+   'ค่าปรับที่ยังค้าง: '+formatBahtAmount(unpaidFees),
+   'ยอดที่อยู่ระหว่างตรวจสอบ: '+formatBahtAmount(pendingAmount)
+  ].join('\\n');
+  const discord=await discordSendFinanceEvent(env,{
+   title,
+   description:'หมดเขตการชำระเงินสมทบประจำงวดแล้ว รายงานสรุปจากข้อมูลในระบบ SSFinance',
+   fields:[
+    {label:'รอบเงินสมทบ',value:String(period.title||'-'),inline:false},
+    {label:'สมาชิกทั้งหมด',value:String(totalMembers)+' คน'},
+    {label:'ชำระแล้ว',value:String(paidMembers)+' คน'},
+    {label:'รอตรวจสอบ',value:String(pendingMembers)+' คน'},
+    {label:'ค้างชำระ',value:String(arrearsMembers)+' คน'},
+    {label:'ยอดที่ต้องจัดเก็บ',value:formatBahtAmount(requiredPrincipal)},
+    {label:'ยอดที่ได้รับ',value:formatBahtAmount(receivedPrincipal)},
+    {label:'ยอดเงินสมทบที่ยังค้าง',value:formatBahtAmount(outstandingPrincipal)},
+    {label:'ค่าปรับสะสม',value:formatBahtAmount(accruedFees)},
+    {label:'ค่าปรับที่ยังค้าง',value:formatBahtAmount(unpaidFees)},
+    {label:'ยอดรอตรวจสอบ',value:formatBahtAmount(pendingAmount)},
+    {label:'กำหนดชำระ',value:formatContributionDueText(period.due_at),inline:false}
+   ]
+  });
+  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,title,body).run();
+  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),null,'send','contribution_period_summary',period.id,JSON.stringify(summary)).run();
+  await sendExternalNotificationsToUsers(env,ctx,eligible.map(x=>x.id),title,body,'/?view=contributions','ssfinance-period-summary-'+period.id);
+  await env.DB.prepare("UPDATE contribution_reminder_runs SET status='completed',sent_at=datetime('now','+7 hours'),discord_sent_at=datetime('now','+7 hours'),last_error='' WHERE run_key=?").bind(runKey).run();
+  return {ok:true,summary,discord};
+ }catch(error){
+  await env.DB.prepare("UPDATE contribution_reminder_runs SET status='failed',last_error=? WHERE run_key=?").bind(String(error?.message||error).slice(0,500),runKey).run();
+  throw error;
+ }
 }
 html = html.replace('function drawDashboardChart(s){',"\nasync function renderDiscordNotifications(){\n if(!window.ssUser||(window.ssUser.role!=='super_admin'&&window.ssUser.is_developer!==true)){page('ไม่มีสิทธิ์เข้าถึง','หน้านี้สำหรับผู้ดูแลระบบสูงสุดและนักพัฒนาเท่านั้น','<section class=\"card empty\">ไม่มีสิทธิ์ส่งการแจ้งเตือน Discord</section>');return}\n const channelData=await api('/discord/channels'),channels=channelData.channels||[];\n const menuLabels={dashboard:'หน้าหลัก',finance:'การเงิน',contributions:'เงินสมทบสาขา',reimbursements:'เบิกจ่าย / ขออนุมัติ',projects:'โครงการและกิจกรรม',documents:'เอกสารและไฟล์',reports:'รายงาน',members:'สมาชิกและสิทธิ์',settings:'ตั้งค่าระบบ',audit:'ประวัติการดำเนินการ',announcements:'จัดการแจ้งเตือน','pwa-install':'ติดตั้งแอป SSFinance','web-push-manager':'จัดการ Web Push','security-2fa':'ความปลอดภัย: 2FA','security-email':'ความปลอดภัย: อีเมล','security-passkeys':'ความปลอดภัย: Passkey','discord-account':'เชื่อมต่อบัญชี Discord'};\n const channelOptions=channels.map(x=>'<option value=\"'+esc(x.id)+'\">#'+esc(x.name)+'</option>').join('');\n page('ส่งการแจ้งเตือน Discord','เลือกห้อง เขียนข้อความ ตรวจสอบพรีวิว แล้วกดส่ง','<section class=\"card\"><form id=\"discordSendForm\"><label>ห้อง Discord ที่ต้องการส่ง</label><select class=\"field\" id=\"discordNoticeChannel\" required><option value=\"\">เลือกห้อง</option>'+channelOptions+'</select><label>ข้อความแจ้งเตือน (HTML)</label><textarea class=\"field\" id=\"discordNoticeHtml\" rows=\"9\" style=\"height:auto;min-height:180px;white-space:pre-wrap\" placeholder=\"<h2>ประกาศจาก SSFinance</h2><p>รายละเอียดการแจ้งเตือน...</p>\" required></textarea><p class=\"muted\">รองรับหัวข้อ ตัวหนา ตัวเอียง รายการ ลิงก์ และการจัดย่อหน้า ระบบจะแปลง HTML เป็น Embed ที่ Discord รองรับ</p><section style=\"border:1px solid var(--line);border-radius:14px;padding:14px;margin:14px 0\"><h3 style=\"margin-top:0\">ปุ่มในข้อความ (ไม่บังคับ สูงสุด 5 ปุ่ม)</h3><label>ชื่อปุ่ม</label><input class=\"field\" id=\"discordButtonLabel\" maxlength=\"80\" placeholder=\"เช่น เปิดรายละเอียด\"><label>เมื่อกดปุ่ม</label><select class=\"field\" id=\"discordButtonType\"><option value=\"url\">เปิด URL</option><option value=\"internal\">เปิดเมนูภายในระบบ</option></select><div id=\"discordButtonUrlWrap\"><label>URL ปลายทาง (HTTPS)</label><input class=\"field\" id=\"discordButtonUrl\" type=\"url\" placeholder=\"https://example.com\"></div><div id=\"discordButtonMenuWrap\" style=\"display:none\"><label>เลือกเมนูภายใน SSFinance</label><select class=\"field\" id=\"discordButtonMenu\">'+Object.keys(menuLabels).map(key=>'<option value=\"'+key+'\">'+menuLabels[key]+'</option>').join('')+'</select></div><button class=\"action\" type=\"button\" id=\"discordButtonAdd\">เพิ่มปุ่ม</button><div id=\"discordButtonList\" style=\"display:grid;gap:7px;margin-top:10px\"></div></section><h3>พรีวิวการแจ้งเตือน</h3><div id=\"discordNoticePreview\" style=\"border-left:4px solid #760d35;border-radius:8px;background:#2b2d31;color:#f2f3f5;padding:16px;min-height:110px\"><div style=\"color:#b5bac1\">พรีวิวจะแสดงที่นี่</div></div><button class=\"primary\" type=\"submit\" id=\"discordNoticeSend\" style=\"margin-top:16px\">ส่งการแจ้งเตือน Discord</button></form></section>');\n const form=document.getElementById('discordSendForm'),htmlInput=document.getElementById('discordNoticeHtml'),preview=document.getElementById('discordNoticePreview'),typeInput=document.getElementById('discordButtonType'),urlWrap=document.getElementById('discordButtonUrlWrap'),menuWrap=document.getElementById('discordButtonMenuWrap'),buttonList=document.getElementById('discordButtonList');\n let buttons=[];\n function safePreview(source){\n  const parsed=new DOMParser().parseFromString(String(source||''),'text/html'),allowed=new Set(['P','DIV','BR','STRONG','B','EM','I','U','S','DEL','UL','OL','LI','H1','H2','H3','H4','BLOCKQUOTE','CODE','PRE','A']);\n  function clone(node){\n   if(node.nodeType===3)return document.createTextNode(node.nodeValue||'');\n   if(node.nodeType!==1)return document.createDocumentFragment();\n   const tag=node.tagName.toUpperCase();\n   if(['SCRIPT','STYLE','IFRAME','OBJECT','SVG','MATH','VIDEO','AUDIO'].includes(tag))return document.createDocumentFragment();\n   const output=allowed.has(tag)?document.createElement(tag.toLowerCase()):document.createDocumentFragment();\n   if(tag==='A'&&output.nodeType===1){const href=String(node.getAttribute('href')||'');if(/^https:\\/\\//i.test(href)){output.setAttribute('href',href);output.setAttribute('target','_blank');output.setAttribute('rel','noopener noreferrer')}}\n   node.childNodes.forEach(child=>output.appendChild(clone(child)));\n   return output;\n  }\n  preview.replaceChildren();\n  const body=document.createElement('div');body.style.whiteSpace='normal';body.style.overflowWrap='anywhere';\n  parsed.body.childNodes.forEach(node=>body.appendChild(clone(node)));\n  if(!body.textContent.trim()&&!body.querySelector('*')){body.textContent='พรีวิวจะแสดงที่นี่';body.style.color='#b5bac1'}\n  const heading=document.createElement('div');heading.textContent='ประกาศจาก SSFinance';heading.style.cssText='font-weight:700;font-size:14px;margin-bottom:9px;color:#fff';preview.appendChild(heading);\n  preview.appendChild(body);\n  if(buttons.length){const row=document.createElement('div');row.style.cssText='display:flex;gap:7px;flex-wrap:wrap;margin-top:12px';buttons.forEach(item=>{const pill=document.createElement('span');pill.textContent=item.label;pill.style.cssText='display:inline-block;background:#5865f2;color:white;border-radius:5px;padding:6px 10px;font-size:13px';row.appendChild(pill)});preview.appendChild(row)}\n }\n function drawButtons(){\n  buttonList.replaceChildren();\n  buttons.forEach((item,index)=>{\n   const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:9px;padding:8px 10px';\n   const label=document.createElement('span');label.textContent=item.label+' · '+(item.target_type==='url'?'เปิด URL':'เมนู '+(menuLabels[item.target_value]||item.target_value));\n   const remove=document.createElement('button');remove.type='button';remove.className='action danger';remove.textContent='ลบ';remove.onclick=()=>{buttons.splice(index,1);drawButtons();safePreview(htmlInput.value)};\n   row.append(label,remove);buttonList.appendChild(row);\n  });\n }\n htmlInput.addEventListener('input',()=>safePreview(htmlInput.value));\n typeInput.addEventListener('change',()=>{const internal=typeInput.value==='internal';urlWrap.style.display=internal?'none':'block';menuWrap.style.display=internal?'block':'none'});\n document.getElementById('discordButtonAdd').onclick=()=>{\n  const label=String(document.getElementById('discordButtonLabel').value||'').trim(),kind=typeInput.value;\n  if(!label){notify('กรุณากรอกชื่อปุ่ม','error');return}\n  if(buttons.length>=5){notify('เพิ่มปุ่มได้สูงสุด 5 ปุ่ม','warning');return}\n  let target='';\n  if(kind==='url'){target=String(document.getElementById('discordButtonUrl').value||'').trim();if(!/^https:\\/\\//i.test(target)){notify('กรุณาระบุ URL ที่ขึ้นต้นด้วย https://','error');return}}\n  else target=String(document.getElementById('discordButtonMenu').value||'');\n  buttons.push({label:label.slice(0,80),target_type:kind,target_value:target});\n  document.getElementById('discordButtonLabel').value='';drawButtons();safePreview(htmlInput.value);\n };\n form.onsubmit=async event=>{\n  event.preventDefault();\n  const button=document.getElementById('discordNoticeSend');button.disabled=true;\n  try{await api('/discord/send',{method:'POST',body:JSON.stringify({channel_id:document.getElementById('discordNoticeChannel').value,html:htmlInput.value,buttons})});notify('ส่งการแจ้งเตือน Discord เรียบร้อยแล้ว');htmlInput.value='';buttons=[];drawButtons();safePreview('')}\n  catch(error){notify(error.message||'ส่งการแจ้งเตือนไม่สำเร็จ','error')}\n  finally{if(button.isConnected)button.disabled=false}\n };\n safePreview('');\n}\nasync function renderDiscordAccount(){\n const data=await api('/discord/account'),account=data.account||null;\n page('เชื่อมต่อบัญชี Discord','เชื่อมบัญชี Discord เข้ากับบัญชี SSFinance เพื่อใช้ลงชื่อเข้าใช้ในครั้งต่อไป',\n '<section class=\"card\"><h3>สถานะการเชื่อมต่อ</h3>'+(account?'<div style=\"display:flex;align-items:center;gap:13px\"><div class=\"avatar\"><i class=\"fa-brands fa-discord\"></i></div><div><b>'+esc(account.global_name||account.username||'Discord User')+'</b><div class=\"muted\">ชื่อผู้ใช้: '+esc(account.username||'-')+'</div><small class=\"muted\">Discord User ID: '+esc(account.discord_user_id)+'</small></div></div><p class=\"money-positive\" style=\"margin-top:14px\">เชื่อมต่อบัญชี Discord แล้ว</p><button class=\"action danger\" type=\"button\" id=\"discordUnlinkButton\">ยกเลิกการเชื่อมต่อ</button>':'<p class=\"muted\">ยังไม่ได้เชื่อมต่อบัญชี Discord กับบัญชี SSFinance นี้</p><a class=\"discord-login-button\" style=\"text-decoration:none\" href=\"/api/discord/oauth/start?mode=link\"><i class=\"fa-brands fa-discord\"></i> เชื่อมต่อบัญชีด้วย Discord</a>')+'</section><section class=\"card\"><h3>การลงชื่อเข้าใช้ด้วย Discord</h3><p class=\"muted\">หลังเชื่อมต่อแล้ว สามารถกลับไปหน้า Login และเลือกลงชื่อเข้าใช้ด้วย Discord ได้ บัญชี Discord นี้จะเข้าถึงได้เฉพาะบัญชี SSFinance ที่ผูกไว้</p></section>');\n const unlink=document.getElementById('discordUnlinkButton');\n if(unlink)unlink.onclick=async()=>{\n  const result=await Swal.fire({icon:'warning',title:'ยกเลิกการเชื่อมต่อ Discord?',text:'คุณจะไม่สามารถใช้ Discord เพื่อเข้าสู่ระบบ SSFinance ได้จนกว่าจะเชื่อมต่อใหม่',showCancelButton:true,confirmButtonText:'ยกเลิกการเชื่อมต่อ',cancelButtonText:'กลับ',confirmButtonColor:'#b42318'});\n  if(!result.isConfirmed)return;unlink.disabled=true;\n  try{await api('/discord/account',{method:'DELETE'});notify('ยกเลิกการเชื่อมต่อแล้ว');await renderDiscordAccount()}\n  catch(error){notify(error.message||'ไม่สามารถยกเลิกการเชื่อมต่อได้','error');unlink.disabled=false}\n };\n}\n"+'function drawDashboardChart(s){');
 const discordLoginMarkup="<script>(function(){\n const params=new URLSearchParams(location.search),token=params.get('discord_2fa'),error=params.get('discord_error'),linked=params.get('discord_link'),box=document.getElementById('loginError');\n const discordLogin=document.querySelector('.discord-login-button'),paymentToken=params.get('discord_payment');\n if(discordLogin&&paymentToken){const loginUrl=new URL(discordLogin.href,location.origin);loginUrl.searchParams.set('payment_token',paymentToken);discordLogin.href=loginUrl.pathname+loginUrl.search;}\n if(error){if(box){box.textContent=error;box.style.display='block'}else if(window.Swal)Swal.fire({icon:'error',title:'Discord',text:error,confirmButtonColor:'#760d35'});}\n if(linked==='success'&&window.Swal)Swal.fire({icon:'success',title:'เชื่อมต่อบัญชี Discord แล้ว',confirmButtonColor:'#760d35'});\n if(!token)return;\n const run=async()=>{\n  const result=await Swal.fire({icon:'info',title:'ยืนยันตัวตนสองขั้นตอน',text:'กรอกรหัส 6 หลักจากแอปยืนยันตัวตนของคุณ',input:'text',inputPlaceholder:'รหัสยืนยัน 6 หลัก',inputAttributes:{inputmode:'numeric',maxlength:6,autocomplete:'one-time-code',autocapitalize:'off'},showCancelButton:true,confirmButtonText:'ยืนยันตัวตน',cancelButtonText:'ยกเลิก',confirmButtonColor:'#760d35',inputValidator:value=>/^[0-9]{6}$/.test(String(value||''))?undefined:'กรุณากรอกรหัสให้ครบ 6 หลัก'});\n  if(!result.isConfirmed)return;\n  try{\n   const response=await fetch('/api/login/2fa',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({challenge_token:token,code:result.value})});\n   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||'ยืนยันตัวตนไม่สำเร็จ');\n   params.delete('discord_2fa');params.set('login','success');location.replace('/?'+params.toString());\n  }catch(err){if(box){box.textContent=err.message;box.style.display='block'}else Swal.fire({icon:'error',title:'ยืนยันตัวตนไม่สำเร็จ',text:err.message,confirmButtonColor:'#760d35'})}\n };\n if(window.Swal)run();else if(box){box.textContent='ไม่สามารถโหลดหน้าต่างยืนยันตัวตนได้ กรุณารีเฟรชหน้า';box.style.display='block'}\n})();</script>"+'</body></html>';
@@ -3280,13 +3389,17 @@ export default {async scheduled(controller,env,ctx){
   try{await ensureDiscordReportPanel(env)}catch(error){console.error('Discord report panel setup failed',{message:error?.message})}
   if(await yearSetting(env,'year_switch_lock',''))return;
   const local=new Date(Number(controller?.scheduledTime||Date.now())+7*60*60*1000);
-  if(local.getUTCMinutes()!==0)return;
-  const hour=local.getUTCHours();
+  const hour=local.getUTCHours(),minute=local.getUTCMinutes(),weekday=local.getUTCDay();
+  if(weekday===4&&hour===0&&minute===0){
+   await sendContributionPeriodSummary(env,ctx);
+   return;
+  }
+  if(minute!==0)return;
   if(hour===9){
-   await sendContributionReminders(env,'09:00');
-   if(local.getUTCDay()!==1)return;
+   await sendContributionReminders(env,'09:00',ctx);
+   if(weekday!==1)return;
   }else if(hour===19){
-   await sendContributionReminders(env,'19:00');
+   await sendContributionReminders(env,'19:00',ctx);
    return;
   }else return;
   const rows=await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('contribution_amount','contribution_due_time','late_fee_per_day')").all();
