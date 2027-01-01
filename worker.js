@@ -4918,6 +4918,31 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
    ]);
    if((batch[1]?.meta?.changes||0)!==1)throw new Error('Payout status update was not applied');
    const approverSummary=requiredRoles.map(role=>{const label={treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[role];return label+': '+String(r[fieldMap[role].id]||'ไม่ระบุ')}).join(' · ');
+   const paidAt=financeBangkokTimestamp(),payerName=String(u.display_name||u.username||'ผู้โอน');
+   const paidAccount=await env.DB.prepare('SELECT bank_name,account_name,account_number,purpose FROM bank_accounts WHERE id=?').bind(account.id).first();
+   const payoutBody='คำขอเบิกจ่ายดำเนินการจ่ายเงินเรียบร้อยแล้ว\\nผู้ขอเบิก: '+String(requester.display_name||requester.username)+'\\nวัตถุประสงค์: '+r.purpose+'\\nจำนวนเงิน: '+formatBahtAmount(r.amount)+'\\nผู้โอน: '+payerName+'\\nบัญชีที่ใช้จ่าย: '+String(paidAccount?.bank_name||account.bank_name)+' · '+String(paidAccount?.account_name||'-')+' · '+String(paidAccount?.account_number||'-')+'\\nวัน/เวลา: '+paidAt;
+   try{
+    await discordSendFinanceEvent(env,{
+     title:'ดำเนินการจ่ายเงินเบิกเรียบร้อยแล้ว',
+     description:payoutBody,
+     fields:[
+      {label:'ผู้ยื่นคำขอ',value:String(requester.display_name||requester.username),inline:false},
+      {label:'วัตถุประสงค์',value:String(r.purpose),inline:false},
+      {label:'ผู้รับเงิน',value:String(r.recipient_name||'-')},
+      {label:'จำนวนเงินที่จ่าย',value:formatBahtAmount(r.amount)},
+      {label:'ผู้โอนเงิน',value:payerName},
+      {label:'บัญชีที่ใช้จ่าย',value:String(paidAccount?.bank_name||account.bank_name)+' · '+String(paidAccount?.account_name||'-'),inline:false},
+      {label:'เลขบัญชี',value:String(paidAccount?.account_number||'-')},
+      {label:'วัน/เวลาโอน',value:paidAt,inline:false},
+      {label:'ผู้อนุมัติ',value:approverSummary||'-',inline:false}
+     ]
+    },uploaded);
+   }catch(error){console.error('Reimbursement paid but finance Discord notice failed',{request_id:r.id,message:String(error?.message||error)})}
+   await sendExternalNotificationsToUsers(env,ctx,[r.requester_id],'ดำเนินการจ่ายเงินเบิกเรียบร้อยแล้ว',payoutBody,'/?view=reimbursements','ssfinance-reimbursement-paid-'+r.id);
+   try{
+    const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(r.requester_id).first();
+    if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:payoutBody,allowed_mentions:{parse:[]}});
+   }catch(error){console.error('Reimbursement payout Discord DM failed',{request_id:r.id,message:String(error?.message||error)})}
    return json({ok:true,status:'paid',proof_count:files.length});
   }catch(error){
    for(const fileKey of uploaded)try{await env.FILES.delete(fileKey)}catch(_){}
@@ -4929,7 +4954,43 @@ if(url.pathname==='/api/reimbursements/action'&&request.method==='POST'){
  await env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,v.action,'reimbursement',r.id,JSON.stringify({from:stage,to:next,requester_id:r.requester_id,requester_role:requester.role,treasurer_id:r.treasurer_id,vice_president_id:r.vice_president_id,president_id:r.president_id})).run();
  await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),r.requester_id,'มีการเปลี่ยนสถานะคำขอเบิกจ่าย','คำขอเบิกจ่ายของท่านเปลี่ยนสถานะเป็น '+next+(v.note?' เหตุผล: '+String(v.note):'')).run();
  const transferAccount=r.source_account_id?await env.DB.prepare('SELECT bank_name,purpose,transfer_role FROM bank_accounts WHERE id=?').bind(r.source_account_id).first():null;
- const transferAssignee=transferAccount?await env.DB.prepare('SELECT display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at LIMIT 1').bind(transferAccount.transfer_role).first():null;
+ const transferAssignee=transferAccount?await env.DB.prepare('SELECT id,display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at LIMIT 1').bind(transferAccount.transfer_role).first():null;
+ const nextStageRole=String(next||'').startsWith('pending_')?String(next).slice(8):'';
+ const nextApprovers=nextStageRole?await env.DB.prepare('SELECT id,display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at').bind(nextStageRole).all():{results:[]};
+ const nextAssigneeNames=(nextApprovers.results||[]).map(x=>x.display_name||x.username).join(', ');
+ const approverName=String(u.display_name||u.username||'ผู้ดำเนินการ');
+ const actedAt=financeBangkokTimestamp();
+ const roleLabel={treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'};
+ const nextText=nextStageRole?'รอ'+(roleLabel[nextStageRole]||nextStageRole)+'ตรวจสอบ'+(nextAssigneeNames?' ('+nextAssigneeNames+')':''):(next==='approved_to_pay'?'อนุมัติครบแล้ว รอจ่ายเงิน'+(transferAssignee?' โดย '+String(transferAssignee.display_name||transferAssignee.username):''):'ปฏิเสธคำขอ');
+ const actionText=v.action==='approve'?'อนุมัติคำขอ':'ไม่อนุมัติคำขอ';
+ const statusBody=actionText+'เบิกจ่าย\\nผู้ยื่นคำขอ: '+String(requester.display_name||requester.username)+'\\nวัตถุประสงค์: '+String(r.purpose)+'\\nจำนวนเงิน: '+formatBahtAmount(r.amount)+'\\nผู้ดำเนินการ: '+approverName+' ('+(roleLabel[stageRole]||stageRole)+')\\nผล: '+nextText+(v.action==='reject'?'\\nเหตุผล: '+String(v.note||'ไม่ระบุ'):'')+'\\nวันที่/เวลา: '+actedAt;
+ try{
+  await discordSendFinanceEvent(env,{
+   title:v.action==='reject'?'คำขอเบิกจ่ายไม่ผ่านการอนุมัติ':'มีการเปลี่ยนสถานะการอนุมัติคำขอเบิกจ่าย',
+   description:statusBody,
+   fields:[
+    {label:'ผู้ยื่นคำขอ',value:String(requester.display_name||requester.username),inline:false},
+    {label:'วัตถุประสงค์',value:String(r.purpose),inline:false},
+    {label:'ผู้รับเงิน',value:String(r.recipient_name||'-')},
+    {label:'จำนวนเงิน',value:formatBahtAmount(r.amount)},
+    {label:'ผู้พิจารณา',value:approverName+' · '+(roleLabel[stageRole]||stageRole)},
+    {label:'ผลการพิจารณา',value:nextText,inline:false},
+    ...(v.action==='reject'?[{label:'เหตุผลที่ไม่อนุมัติ',value:String(v.note||'ไม่ระบุ'),inline:false}]:[]),
+    {label:'วัน/เวลา',value:actedAt,inline:false}
+   ]
+  });
+ }catch(error){console.error('Reimbursement status saved but finance Discord notice failed',{request_id:r.id,message:String(error?.message||error)})}
+ await sendExternalNotificationsToUsers(env,ctx,[r.requester_id],v.action==='reject'?'คำขอเบิกจ่ายไม่ผ่านการอนุมัติ':'สถานะคำขอเบิกจ่ายเปลี่ยนแปลง',statusBody,'/?view=reimbursements','ssfinance-reimbursement-status-'+r.id+'-'+String(next));
+ if(nextStageRole&&nextApprovers.results?.length){
+  const approverIds=nextApprovers.results.map(x=>x.id);
+  const assigneeBody='มีคำขอเบิกจ่ายรอการตรวจสอบในขั้นของคุณ\\nผู้ยื่น: '+String(requester.display_name||requester.username)+'\\nวัตถุประสงค์: '+String(r.purpose)+'\\nจำนวนเงิน: '+formatBahtAmount(r.amount)+'\\nโปรดเข้าสู่ระบบ SSFinance เพื่อตรวจสอบคำขอ';
+  for(const approver of nextApprovers.results)await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),approver.id,'มีคำขอเบิกจ่ายรอการตรวจสอบ',assigneeBody).run();
+  await sendExternalNotificationsToUsers(env,ctx,approverIds,'มีคำขอเบิกจ่ายรอการตรวจสอบ',assigneeBody,'/?view=reimbursements','ssfinance-reimbursement-assignee-'+r.id+'-'+nextStageRole);
+ }
+ try{
+  const linked=await env.DB.prepare('SELECT discord_user_id FROM user_discord_accounts WHERE user_id=?').bind(r.requester_id).first();
+  if(linked?.discord_user_id)await discordSendUserMessage(env,linked.discord_user_id,{content:statusBody,allowed_mentions:{parse:[]}});
+ }catch(error){console.error('Reimbursement status Discord DM failed',{request_id:r.id,message:String(error?.message||error)})}
  return json({ok:true,status:next});
 }
 if(url.pathname==='/api/reimbursements'&&request.method==='DELETE'){
