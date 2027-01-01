@@ -4405,6 +4405,25 @@ if(url.pathname==='/api/transactions'&&request.method==='POST'){
   const accountInfo=await env.DB.prepare('SELECT bank_name,purpose,opening_balance FROM bank_accounts WHERE id=?').bind(v.account_id).first();
   const activeYear=Number(await yearSetting(env,'current_financial_year',String(new Date().getFullYear()+543))),cutoff=String(activeYear-543+1)+'-01-01';
   const balance=await env.DB.prepare("SELECT ?+COALESCE(SUM(CASE WHEN type IN ('income','contribution','transfer_in') THEN amount WHEN type IN ('expense','transfer_out') THEN -amount ELSE 0 END),0) balance FROM transactions WHERE account_id=? AND transaction_date<?").bind(accountInfo?.opening_balance||0,v.account_id,cutoff).first();
+  if(files.length){
+   try{
+    await discordSendFinanceEvent(env,{
+     title:'มีการบันทึกรายการการเงินพร้อมหลักฐาน',
+     description:'มีรายการทางการเงินใหม่ถูกบันทึกใน SSFinance พร้อมไฟล์หลักฐาน',
+     fields:[
+      {label:'ผู้บันทึก',value:String(u.display_name||u.username||'-'),inline:false},
+      {label:'ประเภทรายการ',value:v.type==='income'?'รายรับ':'รายจ่าย'},
+      {label:'จำนวนเงิน',value:formatBahtAmount(amount)},
+      {label:'หมวดหมู่',value:String(v.category)},
+      {label:'รายละเอียด',value:String(v.description),inline:false},
+      {label:'บัญชี',value:String(accountInfo?.bank_name||'-')+' · '+String(accountInfo?.purpose||'-'),inline:false},
+      {label:'วันที่ทำรายการ',value:String(v.transaction_date)},
+      {label:'เวลาบันทึก',value:financeBangkokTimestamp()},
+      {label:'ยอดคงเหลือตามระบบ',value:formatBahtAmount(balance?.balance||0)}
+     ]
+    },uploaded);
+   }catch(error){console.error('Transaction saved but finance Discord notice failed',{transaction_id:id,message:String(error?.message||error)})}
+  }
   return json({ok:true,id,proof_count:files.length});
  }catch(error){for(const key of uploaded)try{await env.FILES.delete(key)}catch(_){}throw error}
 }
@@ -4812,7 +4831,30 @@ if(url.pathname==='/api/reimbursements'&&request.method==='POST'){
   statements.push(env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),null,'มีคำขอเบิกจ่ายใหม่','มีคำขอเบิกจาก '+source.purpose+' ส่งให้กรรมการตรวจสอบตามลำดับ'));
   statements.push(env.DB.prepare('INSERT INTO audit_logs(id,user_id,action,entity,entity_id,details) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,'create','reimbursement',id,JSON.stringify({purpose,amount,source_account_id:sourceAccountId,source_purpose:source.purpose,transfer_role:source.transfer_role,initial_status:initialStatus,proof_count:files.length})));
   await env.DB.batch(statements);
-  const assignee=await env.DB.prepare('SELECT display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at LIMIT 1').bind(source.transfer_role).first();
+  const approvalAssignees=await env.DB.prepare('SELECT id,display_name,username FROM users WHERE role=? AND active=1 ORDER BY created_at').bind(firstStage).all();
+  const assigneeLabel={treasurer:'เหรัญญิก',vice_president:'รองประธานสาขา',president:'ประธานสาขา'}[firstStage]||firstStage;
+  const requesterName=String(u.display_name||u.username||'สมาชิก'),submittedAt=financeBangkokTimestamp();
+  const requestBody='มีคำขอเบิกจ่ายใหม่จาก '+requesterName+'\\nวัตถุประสงค์: '+purpose+'\\nจำนวนเงิน: '+formatBahtAmount(amount)+'\\nผู้รับเงิน: '+recipientName+'\\nบัญชีที่ขอเบิก: '+source.bank_name+' ('+source.purpose+')\\nวันยื่นคำขอ: '+requestedDate+'\\nสถานะ: รอ'+assigneeLabel+'ตรวจสอบ\\nผู้รับผิดชอบขั้นตอนแรก: '+((approvalAssignees.results||[])[0]?.display_name||assigneeLabel)+'\\nวันที่/เวลาแจ้ง: '+submittedAt;
+  for(const approver of approvalAssignees.results||[]){
+   await env.DB.prepare('INSERT INTO notifications(id,user_id,title,body) VALUES(?,?,?,?)').bind(crypto.randomUUID(),approver.id,'มีคำขอเบิกจ่ายรอการตรวจสอบ',requestBody).run();
+  }
+  try{
+   await discordSendFinanceEvent(env,{
+    title:'มีการยื่นคำขอเบิกจ่ายเงิน',
+    description:'คำขอใหม่ถูกบันทึกและกำลังรอการตรวจสอบตามลำดับการอนุมัติ',
+    fields:[
+     {label:'ผู้ยื่นคำขอ',value:requesterName,inline:false},
+     {label:'จำนวนเงินที่ขอเบิก',value:formatBahtAmount(amount)},
+     {label:'วัตถุประสงค์',value:purpose,inline:false},
+     {label:'ผู้รับเงิน',value:recipientName},
+     {label:'บัญชีที่ต้องการเบิก',value:source.bank_name+' · '+source.purpose,inline:false},
+     {label:'สถานะ',value:'รอ'+assigneeLabel+'ตรวจสอบ'},
+     {label:'ผู้รับผิดชอบขั้นตอนแรก',value:(approvalAssignees.results||[]).map(x=>x.display_name||x.username).join(', ')||assigneeLabel},
+     {label:'วัน/เวลาที่ยื่น',value:submittedAt,inline:false}
+    ]
+   },uploaded);
+  }catch(error){console.error('Reimbursement request saved but finance Discord notice failed',{request_id:id,message:String(error?.message||error)})}
+  await sendExternalNotificationsToUsers(env,ctx,(approvalAssignees.results||[]).map(x=>x.id),'มีคำขอเบิกจ่ายรอการตรวจสอบ',requestBody,'/?view=reimbursements','ssfinance-reimbursement-request-'+id);
   return json({ok:true,id,status:initialStatus,proof_count:files.length});
  }catch(error){for(const key of uploaded)try{await env.FILES.delete(key)}catch(_){}throw error}
 }
