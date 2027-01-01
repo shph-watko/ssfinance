@@ -3302,7 +3302,7 @@ async function sendContributionReminders(env,slot,ctx){
   let discord={channel_sent:false,dm_sent:0,dm_failed:0};
   if(people.length&&!run?.discord_sent_at){
    discord=await discordSendContributionReminders(env,people,runKey,slot,'automatic');
-   if(!discord.channel_sent&&discord.dm_sent===0)throw new Error('ไม่สามารถส่งการทวงเงินสมทบไปยัง Discord ได้: '+String(discord.channel_error||'ไม่มีผู้รับ Discord ที่ส่งสำเร็จ'));
+   if(!discord.channel_sent)throw new Error('ไม่สามารถส่งข้อความแจ้งเตือนรายบุคคลครบทุกคนลงห้อง Discord การเงินได้: '+String(discord.channel_error||'ตรวจสอบการเชื่อมต่อห้องและบัญชี Discord ของสมาชิก'));
    await env.DB.prepare("UPDATE contribution_reminder_runs SET discord_sent_at=datetime('now','+7 hours') WHERE run_key=?").bind(runKey).run();
   }
   const delivery={sent:people.length,channels:['in-app','web-push','verified-email','discord'],discord};
